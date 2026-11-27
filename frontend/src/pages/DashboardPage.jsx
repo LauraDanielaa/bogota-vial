@@ -6,7 +6,6 @@ import { Insight, Select } from "../components/ui.jsx";
 import { fecha } from "../data/obras.js";
 import { api } from "../services/api.js";
 import { numero, pct } from "../utils/formato.js";
-import { colorRiesgo } from "../utils/stats.js";
 
 // Los gráficos se arman en Python (backend/app/routers/dashboard.py y atipicos.py, con Plotly)
 // a partir de los datos reales; aquí solo se dibujan.
@@ -16,7 +15,17 @@ import { colorRiesgo } from "../utils/stats.js";
 //   * Estimaciones: resultados de los modelos de machine learning (ml/), sin filtros.
 
 const FILTROS_INICIALES = { localidad: "", tipo: "", periodo: "" };
-const NIVELES_RIESGO_GRAFICO = ["Alto", "Medio", "Bajo", "Prorrogada"];
+// Paleta ciruela de la sección de ML (mismos valores que COLOR_RIESGO en backend/app/routers/dashboard.py).
+// Alto, Medio y Bajo se distinguen por luminosidad; Prorrogada, que es un hecho, usa el tan de la página.
+const COLOR_ML = {
+  Alto: "#5B2A4E",
+  Medio: "#9A5A8C",
+  Bajo: "#D9B9D2",
+  Prorrogada: "#BBA36A",
+};
+// Mismo orden que el apilado del gráfico: Prorrogada junto a Alto (el tan y el ciruela
+// claro se confunden si quedan vecinos)
+const NIVELES_RIESGO_GRAFICO = ["Prorrogada", "Alto", "Medio", "Bajo"];
 const ETIQUETA_RIESGO = {
   Alto: "Riesgo alto",
   Medio: "Riesgo medio",
@@ -228,42 +237,105 @@ function VistaHechos({ datos, filtros, setFiltros, error }) {
    Vista "Estimaciones": modelos de machine learning
    ===================================================================== */
 
-/** Aviso de que todo lo de esta vista es estimado, con los datos del modelo de riesgo. */
-function AvisoEstimaciones({ metricas }) {
-  const entrenado = metricas?.entrenado;
-  const elegido = metricas?.modelos?.find((m) => m.seleccionado);
-  const datos = [
-    ["Modelo", entrenado ? metricas.modelo_nombre : "Sin calcular"],
-    ["Entrenado con", entrenado ? `${numero(metricas.n_entrenamiento)} contratos del IDU` : "Sin calcular"],
-    [
-      "Calidad (AUC-ROC)",
-      entrenado && elegido?.cv_roc_auc != null ? `${numero(elegido.cv_roc_auc, 2)} en validación` : "Sin calcular",
-    ],
-    ["Calculado el", entrenado ? fechaLarga(metricas.entrenado_en) : "Sin calcular"],
-  ];
+/** Ficha de un modelo: qué pregunta responde, qué tipo de aprendizaje usa y sus datos. */
+function FichaModelo({ titulo, pregunta, tipo, explica, filas, aviso }) {
+  return (
+    <article className="ficha-modelo">
+      <div className="ficha-modelo-head">
+        <div>
+          <h3>{titulo}</h3>
+          <p className="ficha-modelo-pregunta">{pregunta}</p>
+        </div>
+        <span className="ficha-modelo-tipo">{tipo}</span>
+      </div>
+      <p className="ficha-modelo-explica">{explica}</p>
+      <dl className="ficha-modelo-datos">
+        {filas.map(([etiqueta, valor, nota]) => (
+          <div key={etiqueta}>
+            <dt>{etiqueta}</dt>
+            <dd>
+              {valor}
+              {nota && <span>{nota}</span>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {aviso && <p className="riesgo-aviso">{aviso}</p>}
+    </article>
+  );
+}
+
+/** Aviso de que todo lo de esta vista es estimado y ficha de cada uno de los dos modelos. */
+function AvisoEstimaciones({ metricas, atipicos }) {
+  const SIN = "Sin calcular";
+  const r = metricas?.entrenado ? metricas : null;
+  const elegido = r?.modelos?.find((m) => m.seleccionado);
+  const comparados = (r?.modelos ?? []).filter((m) => m.modelo !== "linea_base").map((m) => m.nombre);
+  const a = atipicos?.ejecucion;
+
   return (
     <section className="estim-aviso">
       <div className="estim-aviso-head">
         <Icon name="info" size={20} />
         <div>
-          <strong>Estas gráficas son estimaciones de un modelo, no datos oficiales</strong>
+          <strong>Estas gráficas son estimaciones de modelos, no datos oficiales</strong>
           <p>
-            Se calculan con aprendizaje automático a partir de contratos históricos del IDU en SECOP II. Sirven para
-            priorizar la revisión de obras, no para dar un veredicto sobre ninguna.
+            Se calculan con aprendizaje automático a partir de contratos del IDU en SECOP II. Sirven para priorizar la
+            revisión de obras, no para dar un veredicto sobre ninguna. Son dos modelos distintos, que responden
+            preguntas distintas y aprenden de forma distinta:
           </p>
         </div>
       </div>
-      <dl className="estim-datos">
-        {datos.map(([etiqueta, valor]) => (
-          <div key={etiqueta} className="estim-dato">
-            <dt>{etiqueta}</dt>
-            <dd>{valor}</dd>
-          </div>
-        ))}
-      </dl>
-      {entrenado && metricas.supera_linea_base === false && (
-        <p className="riesgo-aviso">El modelo no supera claramente a la línea base: tome el riesgo con cautela.</p>
-      )}
+
+      <div className="fichas-modelo">
+        <FichaModelo
+          titulo="Riesgo de atraso"
+          pregunta="¿Se prorrogará el contrato de la obra?"
+          tipo="Aprendizaje supervisado"
+          explica="Aprende de contratos que ya terminaron y de los que se sabe si tuvieron prórroga, y con eso estima una probabilidad para cada obra."
+          filas={[
+            ["Modelos comparados", comparados.length ? `${comparados.join(", ")} y una línea base` : SIN],
+            ["Modelo elegido", r ? `${r.modelo_nombre}, calibrado` : SIN],
+            [
+              "Entrenado con",
+              r ? `${numero(r.n_entrenamiento)} contratos terminados` : SIN,
+              r ? `${numero(r.n_positivos)} de ellos prorrogados` : null,
+            ],
+            [
+              "Calidad",
+              elegido ? `AUC-ROC ${numero(elegido.cv_roc_auc, 2)} · PR-AUC ${numero(elegido.cv_pr_auc, 2)}` : SIN,
+              elegido ? `En validación cruzada; la línea base obtiene PR-AUC ${numero(r.linea_base_pr_auc, 2)}` : null,
+            ],
+            ["Calculado el", r ? fechaLarga(r.entrenado_en) : SIN],
+          ]}
+          aviso={
+            r && r.supera_linea_base === false
+              ? "El modelo no supera claramente a la línea base: tome el riesgo con cautela."
+              : null
+          }
+        />
+        <FichaModelo
+          titulo="Contratos atípicos"
+          pregunta="¿Qué contratos se salen de lo habitual?"
+          tipo="Aprendizaje no supervisado"
+          explica="No hay una respuesta correcta de la cual aprender: compara cada contrato con todos los demás y señala los que quedan aislados."
+          filas={[
+            ["Modelo", a ? "Isolation Forest" : SIN, a ? "Más una comparación con los contratos de su mismo tipo y modalidad, para explicar el motivo" : null],
+            ["Analiza", a ? `${numero(a.n_contratos)} contratos del IDU` : SIN, a ? "Todos los contratos, sin etiquetas" : null],
+            [
+              "Resultado",
+              a ? `${numero(a.n_atipicos)} contratos atípicos` : SIN,
+              a ? `${numero(a.n_atipicos_con_obra)} con obra en el mapa` : null,
+            ],
+            [
+              "Calidad",
+              a?.estabilidad != null ? `Estabilidad ${pct(a.estabilidad * 100)}` : SIN,
+              a ? "Mismo resultado al repetirlo con otras semillas; sin etiquetas no se puede medir un acierto" : null,
+            ],
+            ["Calculado el", a ? fechaLarga(a.ejecutado_en) : SIN],
+          ]}
+        />
+      </div>
     </section>
   );
 }
@@ -288,7 +360,7 @@ function RiesgoPorLocalidad({ riesgo }) {
         <div className="chart-legend chart-legend-wrap">
           {NIVELES_RIESGO_GRAFICO.map((n) => (
             <span key={n} className="legend-item">
-              <span className="legend-square" style={{ background: colorRiesgo(n) }} />
+              <span className="legend-square" style={{ background: COLOR_ML[n] }} />
               {ETIQUETA_RIESGO[n]}
             </span>
           ))}
@@ -369,7 +441,7 @@ function ObrasMayorRiesgo({ riesgo }) {
                   <div className="progress" style={{ height: 6 }}>
                     <div
                       className="progress-fill"
-                      style={{ width: `${o.probabilidad * 100}%`, background: colorRiesgo(o.nivel) }}
+                      style={{ width: `${o.probabilidad * 100}%`, background: COLOR_ML[o.nivel] }}
                     />
                   </div>
                   <strong>{pct(o.probabilidad * 100)}</strong>
@@ -478,8 +550,8 @@ function ComoSeCalcula({ metricas }) {
 
 function VistaEstimaciones({ riesgo, metricas, atipicos, error }) {
   return (
-    <>
-      <AvisoEstimaciones metricas={metricas} />
+    <div className="vista-estim">
+      <AvisoEstimaciones metricas={metricas} atipicos={atipicos} />
 
       {error && (
         <span className="api-error">
@@ -499,7 +571,7 @@ function VistaEstimaciones({ riesgo, metricas, atipicos, error }) {
         <ContratosAtipicos atipicos={atipicos} />
         <ComoSeCalcula metricas={metricas} />
       </div>
-    </>
+    </div>
   );
 }
 

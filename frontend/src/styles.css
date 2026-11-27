@@ -1874,14 +1874,17 @@ textarea::placeholder { color: var(--muted); }
 
 /* =====================================================================
    DASHBOARD: pestañas "Hechos" (datos observados) y "Estimaciones" (modelos)
-   Hechos usa el vino tinto del proyecto; Estimaciones, el azul del riesgo alto,
+   Hechos usa el vino tinto del proyecto; Estimaciones, la paleta ciruela,
    para que nunca se confunda lo observado con lo estimado.
    ===================================================================== */
 :root {
-  --estim: #262a66;
-  --estim-2: #3d4386;
-  --estim-soft: #eef0fa;
-  --estim-border: #c9cfee;
+  --estim: #5b2a4e;        /* principal y riesgo alto */
+  --estim-2: #9a5a8c;      /* riesgo medio */
+  --estim-claro: #d9b9d2;  /* riesgo bajo */
+  --estim-soft: #f7eff4;   /* fondo de la sección */
+  --estim-border: #cdb3c7; /* borde punteado */
+  --estim-texto: #3f1b36;  /* texto */
+  --apoyo: #bba36a;        /* tan de la página: "Prorrogada" (hecho) */
 }
 
 .dash-vistas {
@@ -1929,15 +1932,28 @@ textarea::placeholder { color: var(--muted); }
   color: var(--muted);
 }
 
-/* Aviso de la vista Estimaciones */
+/* Toda la vista Estimaciones va dentro de un fondo ciruela con borde punteado */
+.vista-estim {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 22px;
+  border: 1.5px dashed var(--estim-border);
+  border-radius: calc(var(--radius) + 4px);
+  background: var(--estim-soft);
+  color: var(--estim-texto);
+}
+.vista-estim .card { border-color: var(--estim-border); }
+.vista-estim h2,
+.vista-estim h3,
+.vista-estim .chart-card-head h2 { color: var(--estim-texto); }
+.vista-estim .insight .icon { color: var(--estim); }
+
+/* Aviso de la vista Estimaciones y fichas de los dos modelos */
 .estim-aviso {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px 20px;
-  border: 1px solid var(--estim-border);
-  border-radius: var(--radius);
-  background: var(--estim-soft);
+  gap: 16px;
 }
 .estim-aviso-head {
   display: flex;
@@ -1946,36 +1962,90 @@ textarea::placeholder { color: var(--muted); }
   color: var(--estim);
 }
 .estim-aviso-head .icon { flex: none; margin-top: 1px; }
-.estim-aviso-head strong { font-size: 14.5px; color: var(--estim); }
+.estim-aviso-head strong { font-size: 15px; color: var(--estim-texto); }
 .estim-aviso-head p {
   margin: 4px 0 0;
   font-size: 12.5px;
   color: var(--text-2);
 }
-.estim-datos {
+.fichas-modelo {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
 }
-.estim-dato {
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+.ficha-modelo {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
   border: 1px solid var(--estim-border);
+  border-top: 4px solid var(--estim);
+  border-radius: var(--radius);
+  background: var(--surface);
 }
-.estim-dato dt {
+.ficha-modelo-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.ficha-modelo-head h3 { font-size: 16px; }
+.ficha-modelo-pregunta {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  font-style: italic;
+  color: var(--text-2);
+}
+.ficha-modelo-tipo {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--estim);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ficha-modelo-explica {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--estim-soft);
+  font-size: 12.5px;
+  color: var(--estim-texto);
+}
+.ficha-modelo-datos {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ficha-modelo-datos > div {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px dashed var(--estim-border);
+}
+.ficha-modelo-datos dt {
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-2);
+  padding-top: 2px;
 }
-.estim-dato dd {
-  margin: 4px 0 0;
+.ficha-modelo-datos dd {
+  margin: 0;
   font-size: 13px;
   font-weight: 600;
-  color: var(--text);
+  color: var(--estim-texto);
+}
+.ficha-modelo-datos dd span {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-2);
 }
 
 .pill-estimacion {
@@ -2000,7 +2070,7 @@ textarea::placeholder { color: var(--muted); }
   gap: 6px;
   background: var(--estim);
   border-color: var(--estim);
-  color: #e6e8f7;
+  color: #f3e6ef;
 }
 .riesgo-kpi-oscuro-head {
   display: flex;
@@ -2020,7 +2090,7 @@ textarea::placeholder { color: var(--muted); }
   line-height: 1.05;
   color: #fff;
 }
-.riesgo-kpi-oscuro-sub { font-size: 12.5px; color: #c9cdee; }
+.riesgo-kpi-oscuro-sub { font-size: 12.5px; color: #e8d3e3; }
 .riesgo-chips {
   display: flex;
   flex-wrap: wrap;
@@ -2035,7 +2105,7 @@ textarea::placeholder { color: var(--muted); }
   font-size: 12px;
   font-weight: 600;
 }
-.riesgo-chip-hecho { background: #c98b2e; color: #2b1d07; }
+.riesgo-chip-hecho { background: var(--apoyo); color: #2b1d07; }
 
 /* Las 5 obras con mayor riesgo */
 .top-riesgo {
@@ -2138,7 +2208,9 @@ textarea::placeholder { color: var(--muted); }
 }
 
 @media (max-width: 800px) {
-  .estim-datos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fichas-modelo { grid-template-columns: minmax(0, 1fr); }
+  .ficha-modelo-datos > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .vista-estim { padding: 14px; }
 }
 @media (max-width: 640px) {
   .dash-vistas { grid-template-columns: minmax(0, 1fr); }

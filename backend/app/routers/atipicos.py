@@ -99,8 +99,11 @@ def ultima_ejecucion():
 # ---------------------------------------------------------------------------
 # Gráfico de dispersión: valor vs. plazo pactado de todos los contratos
 # ---------------------------------------------------------------------------
-COLOR_CONTRATO = "#d6ccbf"
-COLOR_ATIPICO = "#3a2a22"
+# Paleta ciruela de la sección de ML: contratos comunes en ciruela claro (fondo),
+# atípicos en el ciruela principal
+COLOR_CONTRATO = "#D9B9D2"
+COLOR_CONTRATO_BORDE = "#9A5A8C"
+COLOR_ATIPICO = "#5B2A4E"
 
 TICKS_PLAZO = [(15, "15 días"), (30, "1 mes"), (90, "3 meses"), (180, "6 meses"), (365, "1 año"),
                (730, "2 años"), (1460, "4 años"), (2920, "8 años")]
@@ -114,7 +117,7 @@ def _figura_dispersion(puntos):
         # (atípico, con obra, nombre, estilo del marcador)
         (False, False, "Contratos", dict(color=COLOR_CONTRATO, size=6, opacity=0.85)),
         (False, True, "Con obra en el mapa", dict(color=COLOR_CONTRATO, size=9, symbol="diamond",
-                                                  line=dict(color=TEXTO_2, width=1))),
+                                                  line=dict(color=COLOR_CONTRATO_BORDE, width=1))),
         (True, False, "Atípicos", dict(color=COLOR_ATIPICO, size=8, line=dict(color="#fffdf9", width=1))),
         (True, True, "Atípicos con obra en el mapa", dict(color=COLOR_ATIPICO, size=12, symbol="diamond",
                                                           line=dict(color="#fffdf9", width=1.5))),
