@@ -1871,3 +1871,275 @@ textarea::placeholder { color: var(--muted); }
   border: 1.6px dashed #2b211b;
   background: radial-gradient(circle, #bdb3a8 0 3.5px, transparent 4px);
 }
+
+/* =====================================================================
+   DASHBOARD: pestañas "Hechos" (datos observados) y "Estimaciones" (modelos)
+   Hechos usa el vino tinto del proyecto; Estimaciones, el azul del riesgo alto,
+   para que nunca se confunda lo observado con lo estimado.
+   ===================================================================== */
+:root {
+  --estim: #262a66;
+  --estim-2: #3d4386;
+  --estim-soft: #eef0fa;
+  --estim-border: #c9cfee;
+}
+
+.dash-vistas {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.dash-vista {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 14px 18px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+.dash-vista strong { font-size: 16px; }
+.dash-vista-eyebrow {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.dash-vista-sub {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.dash-vista-hechos .dash-vista-eyebrow { color: var(--primary); }
+.dash-vista-estimaciones .dash-vista-eyebrow { color: var(--estim); }
+.dash-vista:hover { background: var(--surface); }
+.dash-vista.is-active { background: var(--surface); box-shadow: 0 2px 6px rgba(80, 50, 30, 0.08); }
+.dash-vista-hechos.is-active { border-color: var(--primary); }
+.dash-vista-estimaciones.is-active { border-color: var(--estim); }
+.dash-vista:focus-visible { outline: 2px solid var(--estim-2); outline-offset: 2px; }
+
+.dash-fuentes {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* Aviso de la vista Estimaciones */
+.estim-aviso {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid var(--estim-border);
+  border-radius: var(--radius);
+  background: var(--estim-soft);
+}
+.estim-aviso-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  color: var(--estim);
+}
+.estim-aviso-head .icon { flex: none; margin-top: 1px; }
+.estim-aviso-head strong { font-size: 14.5px; color: var(--estim); }
+.estim-aviso-head p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.estim-datos {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.estim-dato {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--estim-border);
+}
+.estim-dato dt {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.estim-dato dd {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.pill-estimacion {
+  background: var(--estim-soft);
+  color: var(--estim);
+  border: 1px solid var(--estim-border);
+  font-weight: 600;
+}
+.chart-legend-wrap { flex-wrap: wrap; gap: 6px 16px; }
+.link-btn.link-estim { color: var(--estim-2); padding: 0; }
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Tarjeta oscura: obras con riesgo alto */
+.riesgo-kpi-oscuro {
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--estim);
+  border-color: var(--estim);
+  color: #e6e8f7;
+}
+.riesgo-kpi-oscuro-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.pill-estimacion-oscuro {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-weight: 600;
+}
+.riesgo-kpi-oscuro-valor {
+  font-size: 46px;
+  font-weight: 700;
+  line-height: 1.05;
+  color: #fff;
+}
+.riesgo-kpi-oscuro-sub { font-size: 12.5px; color: #c9cdee; }
+.riesgo-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.riesgo-chip {
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+.riesgo-chip-hecho { background: #c98b2e; color: #2b1d07; }
+
+/* Las 5 obras con mayor riesgo */
+.top-riesgo {
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.top-riesgo h3 { font-size: 15px; color: var(--text); }
+.top-obras {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.top-obra {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.top-obra-texto {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.top-obra-texto > strong {
+  font-size: 12.5px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.top-obra-barra {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.top-obra-barra .progress { flex: 1; }
+.btn-secop {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--estim);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.btn-secop:hover { border-color: var(--estim); }
+.btn-secop.is-disabled { color: var(--muted); cursor: default; }
+
+/* ¿Cómo se calcula el riesgo? */
+.como-calcula {
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.como-calcula h3 { font-size: 15px; color: var(--text); }
+.pasos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pasos li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.pasos strong { font-size: 13px; color: var(--text); }
+.pasos p {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.paso-num {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--estim);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+@media (max-width: 800px) {
+  .estim-datos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .dash-vistas { grid-template-columns: minmax(0, 1fr); }
+}

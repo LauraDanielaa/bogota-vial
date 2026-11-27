@@ -123,8 +123,9 @@ def _cargar_obras():
                avance_ejecutado, avance_programado,
                localidad_codigo, localidad_nombre,
                extract(year FROM s.fecha_inicio)::int AS anio_inicio,
-               fecha_actualizacion,
-               coalesce(r.nivel, 'Sin calcular') AS riesgo_nivel
+               fecha_actualizacion, s.secop_url,
+               coalesce(r.nivel, 'Sin calcular') AS riesgo_nivel,
+               r.probabilidad AS riesgo_probabilidad
         FROM v_obras_seguimiento s
         LEFT JOIN {fuentes["riesgo_obra"]} r ON r.objectid = s.objectid AND r.version = {fuentes["version"]}
         """
@@ -135,6 +136,7 @@ def _cargar_obras():
         obras.append(
             {
                 "id": f["objectid"],
+                "nombre": f["nombre"] or "Obra sin nombre",
                 "etapa": f["etapa"] or SIN_DATO,
                 "tipo": f["contrato_tipo"] or SIN_DATO,
                 "estado": f["estado_seguimiento"] or SIN_DATO,
@@ -145,6 +147,8 @@ def _cargar_obras():
                 "anio": f["anio_inicio"],
                 "actualizacion": f["fecha_actualizacion"],
                 "riesgo": f["riesgo_nivel"],
+                "prob_riesgo": _num(f["riesgo_probabilidad"]),
+                "secop_url": f["secop_url"],
             }
         )
     return obras
@@ -391,41 +395,63 @@ def _modelo_activo():
     )
 
 
-def _grafico_riesgo_localidad(obras, modelo):
-    """Barras horizontales apiladas: obras por nivel de riesgo de atraso en cada localidad."""
-    if modelo is None:
-        return None, "El modelo de riesgo aún no se ha entrenado: el riesgo de las obras está sin calcular."
-    grupos = defaultdict(Counter)
-    for o in obras:
-        if o["localidad_codigo"] and o["riesgo"] in NIVELES_RIESGO:
-            grupos[o["localidad"]][o["riesgo"]] += 1
-    if not grupos:
-        return None, "No hay obras con riesgo calculado para estos filtros."
-    # Plotly dibuja de abajo hacia arriba: la localidad con más riesgo alto queda arriba
-    locs = sorted(grupos, key=lambda l: (grupos[l]["Alto"], grupos[l]["Medio"], sum(grupos[l].values())))
+ETIQUETA_RIESGO = {
+    "Alto": "Riesgo alto",
+    "Medio": "Riesgo medio",
+    "Bajo": "Riesgo bajo",
+    "Prorrogada": "Ya prorrogada (hecho, no estimación)",
+}
+LOCALIDADES_VISIBLES = 10  # el resto se ve con "Ver todas" en el frontend
 
+
+def _figura_riesgo(grupos, locs):
+    """Barras horizontales apiladas por nivel, con el total de obras al final de cada barra.
+    La leyenda la dibuja el frontend (para poder aclarar que "Prorrogada" es un hecho)."""
+    locs = list(reversed(locs))  # Plotly dibuja de abajo hacia arriba: la primera queda arriba
+    totales = [sum(grupos[l][n] for n in NIVELES_RIESGO) for l in locs]
     fig = go.Figure()
     for nivel in NIVELES_RIESGO:
         valores = [grupos[l][nivel] for l in locs]
         if not any(valores):
             continue
         fig.add_trace(go.Bar(
-            y=locs, x=valores, name=f"Riesgo {nivel.lower()}" if nivel != "Prorrogada" else "Ya prorrogada",
-            orientation="h", width=0.62,
+            y=locs, x=valores, name=ETIQUETA_RIESGO[nivel], orientation="h", width=0.62,
             marker=dict(color=COLOR_RIESGO[nivel], line=dict(color="#fffdf9", width=2)),
-            hovertemplate=f"<b>%{{y}}</b><br>{nivel}: %{{x}} obras<extra></extra>",
+            hovertemplate=f"<b>%{{y}}</b><br>{ETIQUETA_RIESGO[nivel]}: %{{x}} obras<extra></extra>",
         ))
+    fig.add_trace(go.Scatter(  # total al final de la barra
+        y=locs, x=totales, mode="text", text=[str(t) for t in totales], textposition="middle right",
+        textfont=dict(color=TEXTO, size=11), hoverinfo="skip", cliponaxis=False,
+    ))
     _layout(
         fig,
-        height=max(220, 26 * len(locs) + 70),
+        height=max(200, 28 * len(locs) + 40),
         barmode="stack",
-        showlegend=True,
-        legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0, font=dict(size=11, color=TEXTO)),
-        margin=dict(l=8, r=16, t=32, b=8),
-        xaxis=dict(gridcolor=GRILLA, zeroline=False, tickfont=dict(size=10), dtick=1 if len(obras) < 15 else None,
+        margin=dict(l=8, r=30, t=8, b=8),
+        xaxis=dict(gridcolor=GRILLA, zeroline=False, tickfont=dict(size=10),
                    title=dict(text="Obras", font=dict(size=11))),
         yaxis=dict(tickfont=dict(size=12, color=TEXTO), automargin=True),
     )
+    return _a_json(fig)
+
+
+def _grafico_riesgo_localidad(obras, modelo):
+    """Obras por nivel de riesgo de atraso en cada localidad.
+
+    Devuelve (figura con las LOCALIDADES_VISIBLES primeras, figura con todas, n de localidades, insight).
+    Orden: más obras en riesgo alto primero, luego medio, luego el total."""
+    if modelo is None:
+        return None, None, 0, "El modelo de riesgo aún no se ha entrenado: el riesgo de las obras está sin calcular."
+    grupos = defaultdict(Counter)
+    for o in obras:
+        if o["localidad_codigo"] and o["riesgo"] in NIVELES_RIESGO:
+            grupos[o["localidad"]][o["riesgo"]] += 1
+    if not grupos:
+        return None, None, 0, "No hay obras con riesgo calculado para estos filtros."
+    locs = sorted(grupos, key=lambda l: (-grupos[l]["Alto"], -grupos[l]["Medio"], -sum(grupos[l].values()), l))
+
+    fig_todas = _figura_riesgo(grupos, locs)
+    fig_top = _figura_riesgo(grupos, locs[:LOCALIDADES_VISIBLES]) if len(locs) > LOCALIDADES_VISIBLES else fig_todas
 
     altos = {l: grupos[l]["Alto"] for l in locs if grupos[l]["Alto"]}
     n_alto = sum(altos.values())
@@ -438,7 +464,19 @@ def _grafico_riesgo_localidad(obras, modelo):
             insight += f", {'en' if n_alto == 1 else 'todas en'} {top}."
         else:
             insight += f"; {top} concentra {altos[top]}."
-    return _a_json(fig), insight
+    return fig_top, fig_todas, len(locs), insight
+
+
+def _obras_mayor_riesgo(obras, n=5):
+    """Las n obras con mayor probabilidad estimada de prórroga (solo Alto, Medio o Bajo:
+    las prorrogadas ya son un hecho y no entran en la lista)."""
+    con_prob = [o for o in obras if o["riesgo"] in ("Alto", "Medio", "Bajo") and o["prob_riesgo"] is not None]
+    con_prob.sort(key=lambda o: o["prob_riesgo"], reverse=True)
+    return [
+        {"id": o["id"], "nombre": o["nombre"], "localidad": o["localidad"] or "Sin localidad",
+         "nivel": o["riesgo"], "probabilidad": o["prob_riesgo"], "secop_url": o["secop_url"]}
+        for o in con_prob[:n]
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -465,7 +503,8 @@ def dashboard(
     fig_estados, leyenda_estados, insight_estados = _grafico_estados(resumen)
     fig_etapas, insight_etapas = _grafico_etapas(obras)
     modelo = _modelo_activo()
-    fig_riesgo, insight_riesgo = _grafico_riesgo_localidad(obras, modelo)
+    fig_riesgo, fig_riesgo_todas, n_loc_riesgo, insight_riesgo = _grafico_riesgo_localidad(obras, modelo)
+    por_nivel = Counter(o["riesgo"] for o in obras)
 
     actualizaciones = [o["actualizacion"] for o in todas if o["actualizacion"]]
     return {
@@ -478,10 +517,15 @@ def dashboard(
         "estados": {"figura": fig_estados, "leyenda": leyenda_estados, "insight": insight_estados},
         "etapas": {"figura": fig_etapas, "total": resumen["total"], "insight": insight_etapas},
         "riesgo_localidad": {
-            "figura": fig_riesgo,
+            "figura": fig_riesgo,                 # las LOCALIDADES_VISIBLES con más riesgo
+            "figura_todas": fig_riesgo_todas,     # todas las localidades ("Ver todas")
+            "n_localidades": n_loc_riesgo,
+            "n_visibles": min(n_loc_riesgo, LOCALIDADES_VISIBLES),
             "insight": insight_riesgo,
             "n_alto": resumen["riesgoAlto"],
-            "por_nivel": dict(Counter(o["riesgo"] for o in obras)),
+            "n_evaluadas": sum(por_nivel[n] for n in ("Alto", "Medio", "Bajo")),
+            "por_nivel": dict(por_nivel),
+            "top_obras": _obras_mayor_riesgo(obras),
             "colores": COLOR_RIESGO,
             "umbrales": UMBRALES,
             "modelo": {
