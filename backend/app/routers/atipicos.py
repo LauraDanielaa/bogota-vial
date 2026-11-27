@@ -99,11 +99,12 @@ def ultima_ejecucion():
 # ---------------------------------------------------------------------------
 # Gráfico de dispersión: valor vs. plazo pactado de todos los contratos
 # ---------------------------------------------------------------------------
-# Paleta ciruela de la sección de ML: contratos comunes en ciruela claro (fondo),
-# atípicos en el ciruela principal
-COLOR_CONTRATO = "#D9B9D2"
-COLOR_CONTRATO_BORDE = "#9A5A8C"
-COLOR_ATIPICO = "#5B2A4E"
+# Paleta de la sección de ML: contratos comunes en rosado (fondo), los que tienen obra en
+# el mapa en carmesí, atípicos en vino y atípicos con obra en coral con borde vino
+COLOR_CONTRATO = "#EDB0C2"
+COLOR_CON_OBRA = "#A32A55"
+COLOR_ATIPICO = "#5A1634"
+COLOR_ATIPICO_OBRA = "#FF7A59"
 
 TICKS_PLAZO = [(15, "15 días"), (30, "1 mes"), (90, "3 meses"), (180, "6 meses"), (365, "1 año"),
                (730, "2 años"), (1460, "4 años"), (2920, "8 años")]
@@ -116,11 +117,11 @@ def _figura_dispersion(puntos):
     grupos = [
         # (atípico, con obra, nombre, estilo del marcador)
         (False, False, "Contratos", dict(color=COLOR_CONTRATO, size=6, opacity=0.85)),
-        (False, True, "Con obra en el mapa", dict(color=COLOR_CONTRATO, size=9, symbol="diamond",
-                                                  line=dict(color=COLOR_CONTRATO_BORDE, width=1))),
+        (False, True, "Con obra en el mapa", dict(color=COLOR_CON_OBRA, size=9, symbol="diamond",
+                                                  line=dict(color="#fffdf9", width=1))),
         (True, False, "Atípicos", dict(color=COLOR_ATIPICO, size=8, line=dict(color="#fffdf9", width=1))),
-        (True, True, "Atípicos con obra en el mapa", dict(color=COLOR_ATIPICO, size=12, symbol="diamond",
-                                                          line=dict(color="#fffdf9", width=1.5))),
+        (True, True, "Atípicos con obra en el mapa", dict(color=COLOR_ATIPICO_OBRA, size=12, symbol="diamond",
+                                                          line=dict(color=COLOR_ATIPICO, width=1.5))),
     ]
     fig = go.Figure()
     for atipico, con_obra, nombre, marcador in grupos:

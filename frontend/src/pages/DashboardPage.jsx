@@ -15,16 +15,17 @@ import { numero, pct } from "../utils/formato.js";
 //   * Estimaciones: resultados de los modelos de machine learning (ml/), sin filtros.
 
 const FILTROS_INICIALES = { localidad: "", tipo: "", periodo: "" };
-// Paleta ciruela de la sección de ML (mismos valores que COLOR_RIESGO en backend/app/routers/dashboard.py).
-// Alto, Medio y Bajo se distinguen por luminosidad; Prorrogada, que es un hecho, usa el tan de la página.
+// Paleta de la sección de ML (mismos valores que COLOR_RIESGO en backend/app/routers/dashboard.py).
+// Alto, Medio y Bajo se distinguen por luminosidad (vino oscuro -> rosado); Prorrogada, que es
+// un hecho, usa el coral.
 const COLOR_ML = {
-  Alto: "#5B2A4E",
-  Medio: "#9A5A8C",
-  Bajo: "#D9B9D2",
-  Prorrogada: "#BBA36A",
+  Alto: "#5A1634",
+  Medio: "#A32A55",
+  Bajo: "#EDB0C2",
+  Prorrogada: "#FF7A59",
 };
-// Mismo orden que el apilado del gráfico: Prorrogada junto a Alto (el tan y el ciruela
-// claro se confunden si quedan vecinos)
+// Mismo orden que el apilado del gráfico: Prorrogada junto a Alto (el coral y el rosado
+// se confunden si quedan vecinos)
 const NIVELES_RIESGO_GRAFICO = ["Prorrogada", "Alto", "Medio", "Bajo"];
 const ETIQUETA_RIESGO = {
   Alto: "Riesgo alto",
@@ -237,105 +238,83 @@ function VistaHechos({ datos, filtros, setFiltros, error }) {
    Vista "Estimaciones": modelos de machine learning
    ===================================================================== */
 
-/** Ficha de un modelo: qué pregunta responde, qué tipo de aprendizaje usa y sus datos. */
-function FichaModelo({ titulo, pregunta, tipo, explica, filas, aviso }) {
-  return (
-    <article className="ficha-modelo">
-      <div className="ficha-modelo-head">
-        <div>
-          <h3>{titulo}</h3>
-          <p className="ficha-modelo-pregunta">{pregunta}</p>
-        </div>
-        <span className="ficha-modelo-tipo">{tipo}</span>
-      </div>
-      <p className="ficha-modelo-explica">{explica}</p>
-      <dl className="ficha-modelo-datos">
-        {filas.map(([etiqueta, valor, nota]) => (
-          <div key={etiqueta}>
-            <dt>{etiqueta}</dt>
-            <dd>
-              {valor}
-              {nota && <span>{nota}</span>}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      {aviso && <p className="riesgo-aviso">{aviso}</p>}
-    </article>
-  );
-}
-
-/** Aviso de que todo lo de esta vista es estimado y ficha de cada uno de los dos modelos. */
+/** Aviso compacto: todo lo de esta vista es estimado. Una fila horizontal por modelo,
+ *  para ver de un vistazo en qué se diferencian (tipo de aprendizaje, técnica, datos y calidad). */
 function AvisoEstimaciones({ metricas, atipicos }) {
   const SIN = "Sin calcular";
   const r = metricas?.entrenado ? metricas : null;
   const elegido = r?.modelos?.find((m) => m.seleccionado);
-  const comparados = (r?.modelos ?? []).filter((m) => m.modelo !== "linea_base").map((m) => m.nombre);
+  const nComparados = (r?.modelos ?? []).filter((m) => m.modelo !== "linea_base").length;
   const a = atipicos?.ejecucion;
+  const fechaCorta = (iso) =>
+    iso ? new Date(iso).toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric" }) : SIN;
+
+  const modelos = [
+    {
+      nombre: "Riesgo de atraso",
+      pregunta: "¿Se prorrogará el contrato?",
+      aprendizaje: "Supervisado",
+      ayudaAprendizaje: "Aprende de contratos que ya terminaron y de los que se sabe si tuvieron prórroga.",
+      tecnica: r ? `${r.modelo_nombre} calibrado` : SIN,
+      ayudaTecnica: r ? `Elegido entre ${nComparados} modelos comparados contra una línea base.` : null,
+      datos: r ? `${numero(r.n_entrenamiento)} contratos terminados` : SIN,
+      calidad: elegido ? `AUC-ROC ${numero(elegido.cv_roc_auc, 2)} · PR-AUC ${numero(elegido.cv_pr_auc, 2)}` : SIN,
+      ayudaCalidad: elegido
+        ? `En validación cruzada. La línea base obtiene PR-AUC ${numero(r.linea_base_pr_auc, 2)}.`
+        : null,
+      fecha: r ? fechaCorta(r.entrenado_en) : SIN,
+    },
+    {
+      nombre: "Contratos atípicos",
+      pregunta: "¿Qué contratos se salen de lo común?",
+      aprendizaje: "No supervisado",
+      ayudaAprendizaje: "No hay una respuesta correcta de la cual aprender: compara cada contrato con los demás.",
+      tecnica: a ? "Isolation Forest" : SIN,
+      ayudaTecnica: a ? "Más una comparación con los contratos de su tipo y modalidad para explicar el motivo." : null,
+      datos: a ? `${numero(a.n_contratos)} contratos, sin etiquetas` : SIN,
+      calidad: a?.estabilidad != null ? `Estabilidad ${pct(a.estabilidad * 100)}` : SIN,
+      ayudaCalidad: a
+        ? "Porcentaje de atípicos que se repite con otras semillas. Sin etiquetas no se puede medir un acierto."
+        : null,
+      fecha: a ? fechaCorta(a.ejecutado_en) : SIN,
+    },
+  ];
+  const columnas = [
+    ["aprendizaje", "Aprendizaje", "ayudaAprendizaje"],
+    ["tecnica", "Técnica", "ayudaTecnica"],
+    ["datos", "Datos", null],
+    ["calidad", "Calidad", "ayudaCalidad"],
+    ["fecha", "Calculado", null],
+  ];
 
   return (
     <section className="estim-aviso">
-      <div className="estim-aviso-head">
-        <Icon name="info" size={20} />
-        <div>
-          <strong>Estas gráficas son estimaciones de modelos, no datos oficiales</strong>
-          <p>
-            Se calculan con aprendizaje automático a partir de contratos del IDU en SECOP II. Sirven para priorizar la
-            revisión de obras, no para dar un veredicto sobre ninguna. Son dos modelos distintos, que responden
-            preguntas distintas y aprenden de forma distinta:
-          </p>
-        </div>
+      <p className="estim-aviso-head">
+        <Icon name="info" size={16} />
+        <span>
+          <strong>Estimaciones de modelos, no datos oficiales.</strong> Se calculan con aprendizaje automático a partir
+          de contratos del IDU en SECOP II y sirven para priorizar la revisión, no para dar un veredicto.
+        </span>
+      </p>
+      <div className="estim-modelos" role="table" aria-label="Modelos de esta sección">
+        {modelos.map((m) => (
+          <div key={m.nombre} className="estim-modelo" role="row">
+            <div className="estim-modelo-nombre" role="rowheader">
+              <strong>{m.nombre}</strong>
+              <span>{m.pregunta}</span>
+            </div>
+            {columnas.map(([k, etiqueta, ayuda]) => (
+              <div key={k} className="estim-celda" role="cell" title={ayuda ? m[ayuda] ?? undefined : undefined}>
+                <span className="estim-celda-etiqueta">{etiqueta}</span>
+                <span className={`estim-celda-valor ${k === "aprendizaje" ? "estim-tipo" : ""}`}>{m[k]}</span>
+              </div>
+            ))}
+          </div>
+        ))}
       </div>
-
-      <div className="fichas-modelo">
-        <FichaModelo
-          titulo="Riesgo de atraso"
-          pregunta="¿Se prorrogará el contrato de la obra?"
-          tipo="Aprendizaje supervisado"
-          explica="Aprende de contratos que ya terminaron y de los que se sabe si tuvieron prórroga, y con eso estima una probabilidad para cada obra."
-          filas={[
-            ["Modelos comparados", comparados.length ? `${comparados.join(", ")} y una línea base` : SIN],
-            ["Modelo elegido", r ? `${r.modelo_nombre}, calibrado` : SIN],
-            [
-              "Entrenado con",
-              r ? `${numero(r.n_entrenamiento)} contratos terminados` : SIN,
-              r ? `${numero(r.n_positivos)} de ellos prorrogados` : null,
-            ],
-            [
-              "Calidad",
-              elegido ? `AUC-ROC ${numero(elegido.cv_roc_auc, 2)} · PR-AUC ${numero(elegido.cv_pr_auc, 2)}` : SIN,
-              elegido ? `En validación cruzada; la línea base obtiene PR-AUC ${numero(r.linea_base_pr_auc, 2)}` : null,
-            ],
-            ["Calculado el", r ? fechaLarga(r.entrenado_en) : SIN],
-          ]}
-          aviso={
-            r && r.supera_linea_base === false
-              ? "El modelo no supera claramente a la línea base: tome el riesgo con cautela."
-              : null
-          }
-        />
-        <FichaModelo
-          titulo="Contratos atípicos"
-          pregunta="¿Qué contratos se salen de lo habitual?"
-          tipo="Aprendizaje no supervisado"
-          explica="No hay una respuesta correcta de la cual aprender: compara cada contrato con todos los demás y señala los que quedan aislados."
-          filas={[
-            ["Modelo", a ? "Isolation Forest" : SIN, a ? "Más una comparación con los contratos de su mismo tipo y modalidad, para explicar el motivo" : null],
-            ["Analiza", a ? `${numero(a.n_contratos)} contratos del IDU` : SIN, a ? "Todos los contratos, sin etiquetas" : null],
-            [
-              "Resultado",
-              a ? `${numero(a.n_atipicos)} contratos atípicos` : SIN,
-              a ? `${numero(a.n_atipicos_con_obra)} con obra en el mapa` : null,
-            ],
-            [
-              "Calidad",
-              a?.estabilidad != null ? `Estabilidad ${pct(a.estabilidad * 100)}` : SIN,
-              a ? "Mismo resultado al repetirlo con otras semillas; sin etiquetas no se puede medir un acierto" : null,
-            ],
-            ["Calculado el", a ? fechaLarga(a.ejecutado_en) : SIN],
-          ]}
-        />
-      </div>
+      {r && r.supera_linea_base === false && (
+        <p className="riesgo-aviso">El modelo de riesgo no supera claramente a la línea base: tómelo con cautela.</p>
+      )}
     </section>
   );
 }
@@ -400,7 +379,7 @@ function TarjetaRiesgoAlto({ riesgo }) {
       {entrenado && (
         <div className="riesgo-chips">
           {CHIPS_RIESGO.map(([nivel, etiqueta]) => (
-            <span key={nivel} className={`riesgo-chip ${nivel === "Prorrogada" ? "riesgo-chip-hecho" : ""}`}>
+            <span key={nivel} className={`riesgo-chip riesgo-chip-${nivel.toLowerCase()}`}>
               {etiqueta} {riesgo.por_nivel[nivel] ?? 0}
             </span>
           ))}

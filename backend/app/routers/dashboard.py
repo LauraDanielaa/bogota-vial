@@ -60,17 +60,17 @@ NOMBRE_LOCALIDAD = {
 SIN_DATO = "Sin dato"
 
 # Riesgo de atraso (modelo de prórroga) en la pestaña Estimaciones del dashboard.
-# Paleta ciruela de la sección de ML: un solo tono que se distingue por luminosidad
-# (Alto oscuro -> Bajo claro); Prorrogada, que es un hecho, usa el tan de la página.
-# Orden de apilado: Prorrogada va junto a Alto y no junto a Bajo, porque el tan y el
-# ciruela claro se confunden si quedan uno al lado del otro (validado: ΔE >= 15 en vecinos).
+# Paleta de la sección de ML: Alto, Medio y Bajo se distinguen por luminosidad
+# (vino oscuro -> rosado); Prorrogada, que es un hecho, usa el coral.
+# Orden de apilado: Prorrogada va junto a Alto y no junto a Bajo, porque el coral y el
+# rosado se confunden si quedan uno al lado del otro (validado: ΔE >= 15 en vecinos).
 # Mismos colores que COLOR_ML en frontend/src/pages/DashboardPage.jsx.
 NIVELES_RIESGO = ["Prorrogada", "Alto", "Medio", "Bajo"]
 COLOR_RIESGO = {
-    "Alto": "#5B2A4E",
-    "Medio": "#9A5A8C",
-    "Bajo": "#D9B9D2",
-    "Prorrogada": "#BBA36A",
+    "Alto": "#5A1634",
+    "Medio": "#A32A55",
+    "Bajo": "#EDB0C2",
+    "Prorrogada": "#FF7A59",
 }
 SIN_CALCULAR = "Sin calcular"
 
