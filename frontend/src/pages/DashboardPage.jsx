@@ -149,10 +149,6 @@ function TarjetaGrafico({ titulo, sub, tipoGrafico, bloque, leyenda, nota, icono
   );
 }
 
-const Punto = ({ color, forma = "circulo" }) => (
-  <span className={`legend-punto legend-punto-${forma}`} style={{ background: color }} />
-);
-
 function VistaHechos({ datos, filtros, setFiltros, error }) {
   const set = (k) => (v) => setFiltros((f) => ({ ...f, [k]: v }));
   const nFiltros = Object.values(filtros).filter(Boolean).length;
@@ -253,20 +249,28 @@ function VistaHechos({ datos, filtros, setFiltros, error }) {
 
       {/* ------------------------------ Bivariado ------------------------------ */}
       <GrupoAnalisis tipo="bivariado">
-        <div className="dash-row dash-row-1">
+        <div className="dash-row dash-row-3">
           <section className="card chart-card">
             <div className="chart-card-head">
               <div>
                 <h2>¿El avance sigue lo previsto?</h2>
-                <p className="chart-sub">Avance físico promedio programado vs. ejecutado, según el año de inicio del contrato</p>
+                <p className="chart-sub">Avance físico promedio programado y ejecutado, según el año de inicio del contrato</p>
               </div>
               {datos?.avance_anio.rango && <span className="pill">{datos.avance_anio.rango}</span>}
             </div>
-            <div className="chart-legend">
-              <span className="legend-line legend-line-prog" /> Programado
-              <span className="legend-line legend-line-eje" /> Ejecutado
-              <span className="chart-legend-right">El tamaño del punto indica cuántas obras empezaron ese año</span>
-            </div>
+            {datos?.avance_anio.figura && (
+              <div className="chart-legend chart-legend-wrap">
+                <span className="legend-item">
+                  <span className="legend-area legend-area-eje" /> Ejecutado
+                </span>
+                <span className="legend-item">
+                  <span className="legend-line legend-line-prog" /> Programado
+                </span>
+                <span className="legend-item">
+                  <span className="legend-area legend-area-brecha" /> Brecha
+                </span>
+              </div>
+            )}
             {datos && <PlotlyChart figura={datos.avance_anio.figura} vacio={datos.avance_anio.insight} llenar />}
             {datos?.avance_anio.figura && <Insight>{datos.avance_anio.insight}</Insight>}
           </section>
@@ -284,6 +288,16 @@ function VistaHechos({ datos, filtros, setFiltros, error }) {
             {datos && <PlotlyChart figura={datos.avance_localidad.figura} vacio={datos.avance_localidad.insight} />}
             {datos?.avance_localidad.figura && <Insight icon="trendUp">{datos.avance_localidad.insight}</Insight>}
           </section>
+
+          <TarjetaGrafico
+            titulo="¿Se paga al ritmo de la obra?"
+            sub={`Contratos según la diferencia entre el porcentaje pagado y el avance físico${
+              datos?.pagado_avance.n_contratos ? ` · ${numero(datos.pagado_avance.n_contratos)} contratos con datos` : ""
+            }`}
+            tipoGrafico="Barras divergentes"
+            bloque={datos?.pagado_avance}
+            nota="Arriba, contratos donde se ha pagado más de lo construido; abajo, donde la obra va por delante del pago. Varias obras pueden compartir un contrato: se cuenta una vez."
+          />
         </div>
 
         <div className="dash-row dash-row-2">
@@ -323,28 +337,6 @@ function VistaHechos({ datos, filtros, setFiltros, error }) {
           />
         </div>
 
-        <TarjetaGrafico
-          titulo="¿Se paga al ritmo de la obra?"
-          sub={`Avance físico contra porcentaje del contrato pagado. Se muestran los contratos donde lo pagado más supera a lo construido${
-            datos?.pagado_avance.n_contratos ? `, de ${numero(datos.pagado_avance.n_contratos)} con datos` : ""
-          }.`}
-          tipoGrafico="Mancuernas"
-          bloque={datos?.pagado_avance}
-          leyenda={
-            <>
-              <span className="legend-item">
-                <Punto color="#b9a26a" /> Avance físico
-              </span>
-              <span className="legend-item">
-                <Punto color="#9a3b33" /> % del contrato pagado
-              </span>
-              <span className="legend-item">
-                <span className="legend-barra" /> Se ha pagado 10 pp o más por encima de lo construido
-              </span>
-            </>
-          }
-          nota="Varias obras pueden compartir un contrato: lo pagado y el valor se cuentan una sola vez por contrato."
-        />
       </GrupoAnalisis>
 
       {/* ------------------------------ Multivariado ------------------------------ */}
@@ -668,7 +660,141 @@ function ComoSeCalcula({ metricas }) {
   );
 }
 
-function VistaEstimaciones({ riesgo, metricas, atipicos, error }) {
+// Los dos modelos de la vista, cada uno con su bloque (mismo estilo que los bloques de Hechos)
+const MODELOS_ML = {
+  riesgo: {
+    etiqueta: "Supervisado",
+    titulo: "Riesgo de atraso",
+    nota: "Aprende de contratos que ya terminaron, de los que se sabe si tuvieron prórroga, y estima la probabilidad de que un contrato vigente se prorrogue.",
+  },
+  atipicos: {
+    etiqueta: "No supervisado",
+    titulo: "Contratos que se salen de lo común",
+    nota: "No tiene una respuesta correcta de la cual aprender: compara cada contrato con los demás de su tipo y modalidad y marca los que se alejan del patrón habitual.",
+  },
+};
+
+function GrupoModelo({ tipo, children }) {
+  const m = MODELOS_ML[tipo];
+  return (
+    <section className={`estim-grupo estim-grupo-${tipo}`} aria-labelledby={`modelo-${tipo}`}>
+      <header className="analisis-head estim-grupo-head">
+        <span className="analisis-tag">{m.etiqueta}</span>
+        <h2 id={`modelo-${tipo}`}>{m.titulo}</h2>
+        <p className="analisis-nota">{m.nota}</p>
+      </header>
+      {children}
+    </section>
+  );
+}
+
+/** Tarjeta de gráfico de un modelo: igual que TarjetaGrafico, con la etiqueta "Estimación". */
+function TarjetaEstim({ titulo, sub, bloque, sinDatos, leyenda, nota }) {
+  return (
+    <section className="card chart-card">
+      <div className="chart-card-head">
+        <div>
+          <h2>{titulo}</h2>
+          <p className="chart-sub">{sub}</p>
+        </div>
+        <span className="pill pill-estimacion">Estimación</span>
+      </div>
+      {!bloque && <p className="chart-vacio">{sinDatos}</p>}
+      {leyenda && bloque?.figura && <div className="chart-legend chart-legend-wrap">{leyenda}</div>}
+      {bloque && <PlotlyChart figura={bloque.figura} vacio={bloque.insight} />}
+      {nota && bloque?.figura && <p className="muted xsmall chart-nota">{nota}</p>}
+      {bloque?.figura && <Insight icon="info">{bloque.insight}</Insight>}
+    </section>
+  );
+}
+
+const Cuadro = ({ color }) => <span className="legend-square" style={{ background: color }} />;
+
+/** "¿Qué tan bien acierta?": exactitud, error y F1 del modelo de riesgo, explicado en simple,
+ *  y la estabilidad del modelo de atípicos (que no se puede medir con aciertos). */
+function DesempenoModelos({ analisis, metricas, atipicos }) {
+  const d = analisis?.entrenado ? analisis.desempeno : null;
+  const elegido = metricas?.modelos?.find((m) => m.seleccionado);
+  const a = atipicos?.ejecucion;
+  const p = (v) => (v == null ? "—" : pct(v * 100));
+  const umbral = d ? pct(d.umbral * 100) : "30 %";
+  const indicadores = d
+    ? [
+        {
+          etiqueta: "Exactitud",
+          valor: p(d.exactitud),
+          sub: `${numero(d.matriz.vp + d.matriz.vn)} de ${numero(d.n)} aciertos`,
+          ayuda: "Porcentaje de contratos terminados en los que el modelo acierta.",
+        },
+        {
+          etiqueta: "Tasa de error",
+          valor: p(d.error),
+          sub: `${numero(d.matriz.fp + d.matriz.fn)} equivocaciones`,
+          ayuda: "Porcentaje de contratos terminados en los que el modelo se equivoca.",
+        },
+        {
+          etiqueta: "F1",
+          valor: d.f1 == null ? "—" : numero(d.f1, 2),
+          sub: "De 0 a 1",
+          ayuda: "Equilibrio entre detectar las prórrogas y no dar falsas alarmas (de 0 a 1).",
+        },
+        {
+          etiqueta: "AUC-ROC",
+          valor: elegido ? numero(elegido.cv_roc_auc, 2) : "—",
+          sub: "0,5 = azar · 1 = perfecto",
+          ayuda: "Qué tan bien ordena los contratos de más a menos riesgo (0,5 = al azar, 1 = perfecto).",
+        },
+      ]
+    : [];
+
+  return (
+    <section className="card desempeno">
+      <div className="chart-card-head">
+        <div>
+          <h3>¿Qué tan bien acierta?</h3>
+          <p className="chart-sub">
+            Medido con {d ? numero(d.n) : "los"} contratos terminados que el modelo no vio al entrenar
+          </p>
+        </div>
+        <span className="pill">Calidad</span>
+      </div>
+      {!d ? (
+        <p className="muted small">Sin calcular: el modelo de riesgo aún no se ha entrenado.</p>
+      ) : (
+        <>
+          <div className="desempeno-kpis">
+            {indicadores.map((k) => (
+              <div key={k.etiqueta} className="desempeno-kpi" title={k.ayuda}>
+                <span className="estim-celda-etiqueta">{k.etiqueta}</span>
+                <strong>{k.valor}</strong>
+                <span className="desempeno-ayuda">{k.sub}</span>
+              </div>
+            ))}
+          </div>
+          <p className="muted xsmall">
+            Se cuenta como “prórroga prevista” una probabilidad de {umbral} o más (riesgo medio o alto). De{" "}
+            {numero(d.matriz.vp + d.matriz.fn)} contratos que sí se prorrogaron, detectó {numero(d.matriz.vp)} (
+            {p(d.sensibilidad)}); de {numero(d.matriz.vp + d.matriz.fp)} que marcó, acertó en {numero(d.matriz.vp)} (
+            {p(d.precision)}). Como referencia, decir siempre “no se prorroga” acertaría el {p(d.exactitud_trivial)} de
+            las veces, sin detectar ninguna prórroga.
+          </p>
+        </>
+      )}
+      <p className="desempeno-atipicos">
+        <strong>Contratos atípicos:</strong>{" "}
+        {a?.estabilidad != null
+          ? `no se puede medir la exactitud porque no hay una respuesta correcta. Se mide la estabilidad: el ${pct(
+              a.estabilidad * 100
+            )} de los atípicos se repite al volver a calcular con otras semillas.`
+          : "sin calcular."}
+      </p>
+    </section>
+  );
+}
+
+function VistaEstimaciones({ riesgo, metricas, atipicos, analisisRiesgo, analisisAtipicos, error }) {
+  const ar = analisisRiesgo?.entrenado ? analisisRiesgo : null;
+  const aa = analisisAtipicos?.ejecutado ? analisisAtipicos : null;
   return (
     <div className="vista-estim">
       <AvisoEstimaciones metricas={metricas} atipicos={atipicos} />
@@ -679,18 +805,101 @@ function VistaEstimaciones({ riesgo, metricas, atipicos, error }) {
         </span>
       )}
 
-      <div className="dash-row dash-row-riesgo">
-        <RiesgoPorLocalidad riesgo={riesgo} />
-        <div className="riesgo-side">
-          <TarjetaRiesgoAlto riesgo={riesgo} />
-          <ObrasMayorRiesgo riesgo={riesgo} />
+      {/* ------------------------- Riesgo de atraso (supervisado) ------------------------- */}
+      <GrupoModelo tipo="riesgo">
+        <div className="dash-row dash-row-riesgo">
+          <RiesgoPorLocalidad riesgo={riesgo} />
+          <div className="riesgo-side">
+            <TarjetaRiesgoAlto riesgo={riesgo} />
+            <ObrasMayorRiesgo riesgo={riesgo} />
+          </div>
         </div>
-      </div>
 
-      <div className="dash-row dash-row-riesgo">
+        <div className="dash-row dash-row-2">
+          <TarjetaEstim
+            titulo="¿Acierta con los contratos que ya terminaron?"
+            sub={`${
+              ar ? numero(ar.separacion.n) : "Los"
+            } contratos terminados, agrupados por la probabilidad que les dio el modelo sin haberlos visto. La cifra sobre cada columna es el porcentaje que en realidad se prorrogó.`}
+            bloque={ar?.separacion}
+            sinDatos="Sin calcular: el modelo de riesgo aún no se ha entrenado."
+            leyenda={
+              <>
+                <span className="legend-item">
+                  <Cuadro color={COLOR_ML.Alto} /> Se prorrogó
+                </span>
+                <span className="legend-item">
+                  <Cuadro color={COLOR_ML.Bajo} /> No se prorrogó
+                </span>
+              </>
+            }
+            nota="Si el modelo funciona, las columnas de la derecha son casi todas vino y las de la izquierda casi todas rosadas."
+          />
+          <TarjetaEstim
+            titulo="¿Qué factores pesan en el riesgo?"
+            sub={`Cuántas veces cada característica aparece entre los 3 factores principales de los ${
+              ar ? numero(ar.factores.n) : ""
+            } contratos vigentes, según si sube o baja la probabilidad.`}
+            bloque={ar?.factores}
+            sinDatos="Sin calcular: el modelo de riesgo aún no se ha entrenado."
+            leyenda={
+              <>
+                <span className="legend-item">
+                  <Cuadro color="#c4a27f" /> Reduce el riesgo
+                </span>
+                <span className="legend-item">
+                  <Cuadro color={COLOR_ML.Medio} /> Aumenta el riesgo
+                </span>
+              </>
+            }
+            nota="Los factores se calculan con valores SHAP: indican cuánto mueve cada característica la probabilidad de ese contrato, no una causa."
+          />
+        </div>
+
+        <div className="dash-row dash-row-2">
+          <DesempenoModelos analisis={analisisRiesgo} metricas={metricas} atipicos={atipicos} />
+          <ComoSeCalcula metricas={metricas} />
+        </div>
+      </GrupoModelo>
+
+      {/* ------------------------- Contratos atípicos (no supervisado) ------------------------- */}
+      <GrupoModelo tipo="atipicos">
         <ContratosAtipicos atipicos={atipicos} />
-        <ComoSeCalcula metricas={metricas} />
-      </div>
+        <div className="dash-row dash-row-2">
+          <TarjetaEstim
+            titulo="¿Por qué se salen de lo común?"
+            sub={`Combinaciones de motivos de los ${
+              aa ? numero(aa.n_atipicos) : ""
+            } contratos atípicos. Cada columna es una combinación; los puntos de abajo indican qué motivos la forman.`}
+            bloque={aa?.motivos}
+            sinDatos="Sin calcular: el modelo de contratos atípicos aún no se ha ejecutado."
+            leyenda={
+              <>
+                <span className="legend-item">
+                  <Cuadro color={COLOR_ML.Medio} /> Un solo motivo
+                </span>
+                <span className="legend-item">
+                  <Cuadro color={COLOR_ML.Alto} /> Varios motivos a la vez
+                </span>
+              </>
+            }
+            nota="Entre paréntesis, el total de atípicos con ese motivo."
+          />
+          <TarjetaEstim
+            titulo="¿En qué tipos de contrato aparecen más?"
+            sub={`Porcentaje de contratos atípicos en cada tipo de contrato, de ${
+              aa ? numero(aa.n_contratos) : "los"
+            } contratos del IDU en SECOP II.`}
+            bloque={aa?.por_tipo}
+            sinDatos="Sin calcular: el modelo de contratos atípicos aún no se ha ejecutado."
+            nota={
+              aa
+                ? `Los tipos con menos de ${aa.min_contratos_tipo} contratos se agrupan en “Otros tipos”. En vino oscuro, los tipos con el triple o más de la proporción general.`
+                : null
+            }
+          />
+        </div>
+      </GrupoModelo>
     </div>
   );
 }
@@ -708,6 +917,8 @@ export default function DashboardPage() {
   const [errorRiesgo, setErrorRiesgo] = useState(null);
   const [metricas, setMetricas] = useState(null);
   const [atipicos, setAtipicos] = useState(null); // { ejecucion, dispersion } o null si no hay ejecución
+  const [analisisRiesgo, setAnalisisRiesgo] = useState(null); // separación, factores y desempeño
+  const [analisisAtipicos, setAnalisisAtipicos] = useState(null); // motivos y proporción por tipo
 
   const cambiarVista = (v) => {
     setVista(v);
@@ -728,6 +939,14 @@ export default function DashboardPage() {
       .modeloMetricas()
       .then(setMetricas)
       .catch(() => setMetricas(null));
+    api
+      .modeloAnalisis()
+      .then(setAnalisisRiesgo)
+      .catch(() => setAnalisisRiesgo(null));
+    api
+      .atipicosAnalisis()
+      .then(setAnalisisAtipicos)
+      .catch(() => setAnalisisAtipicos(null));
     api
       .atipicosEjecucion()
       .then((ejecucion) => {
@@ -777,7 +996,14 @@ export default function DashboardPage() {
       {vista === "hechos" ? (
         <VistaHechos datos={datos} filtros={filtros} setFiltros={setFiltros} error={error} />
       ) : (
-        <VistaEstimaciones riesgo={riesgo} metricas={metricas} atipicos={atipicos} error={errorRiesgo} />
+        <VistaEstimaciones
+          riesgo={riesgo}
+          metricas={metricas}
+          atipicos={atipicos}
+          analisisRiesgo={analisisRiesgo}
+          analisisAtipicos={analisisAtipicos}
+          error={errorRiesgo}
+        />
       )}
     </div>
   );

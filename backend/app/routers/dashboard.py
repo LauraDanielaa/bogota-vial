@@ -218,42 +218,36 @@ def _grafico_por_anio(obras):
     prog = [mean(o["programado"] for o in grupos[a]) for a in anios]
     ejec = [mean(o["avance"] for o in grupos[a]) for a in anios]
     n = [len(grupos[a]) for a in anios]
+    brecha = [p - e for p, e in zip(prog, ejec)]
+    datos = [[_plural(k, "obra", "obras"), p, e, b] for k, p, e, b in zip(n, prog, ejec, brecha)]
+    hover = ("<b>Iniciadas en %{x}</b> · %{customdata[0]}<br>Programado: %{customdata[1]:.1f} %"
+             "<br>Ejecutado: %{customdata[2]:.1f} %<br>Brecha: %{customdata[3]:.1f} pp<extra></extra>")
 
-    def etiquetas(serie):
-        return [""] * (len(serie) - 1) + [_pct(serie[-1])]
-
-    # El tamaño del punto refleja cuántas obras hay en ese año (los años con 1-2 obras pesan poco)
-    tamanos = [7 + 3.2 * (k ** 0.5) for k in n]
-
+    # Gráfico de área: lo ejecutado es el área sólida (desde cero) y la franja ámbar entre
+    # lo ejecutado y lo programado es la brecha. El número de obras de cada año va en el hover.
     fig = go.Figure()
-    fig.add_trace(
-        go.Scatter(
-            x=x, y=prog, name="Programado", mode="lines+markers+text",
-            line=dict(color=DORADO, width=2, dash="dash"), marker=dict(size=[t * 0.75 for t in tamanos], color=DORADO),
-            text=etiquetas(prog), textposition="top center", textfont=dict(color="#8a7440", size=12),
-            customdata=n,
-            hovertemplate="Iniciadas en %{x}<br>Programado: %{y:.1f} %<br>%{customdata} obras<extra></extra>",
-        )
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=x, y=ejec, name="Ejecutado", mode="lines+markers+text",
-            line=dict(color=PRIMARIO, width=3),
-            marker=dict(size=tamanos, color=PRIMARIO, line=dict(color="#fffdf9", width=1.5)),
-            text=etiquetas(ejec), textposition="bottom center", textfont=dict(color=PRIMARIO, size=12),
-            customdata=n,
-            hovertemplate="Iniciadas en %{x}<br>Ejecutado: %{y:.1f} %<br>%{customdata} obras<extra></extra>",
-        )
-    )
+    fig.add_trace(go.Scatter(
+        x=x, y=ejec, name="Ejecutado", mode="lines+markers", line=dict(color=PRIMARIO, width=2.5),
+        marker=dict(size=7, color=PRIMARIO, line=dict(color="#fffdf9", width=1.5)),
+        fill="tozeroy", fillcolor=_rgba(PRIMARIO, 0.16), customdata=datos, hovertemplate=hover,
+    ))
+    fig.add_trace(go.Scatter(
+        x=x, y=prog, name="Programado", mode="lines", line=dict(color=DORADO, width=2, dash="dot"),
+        fill="tonexty", fillcolor=_rgba("#c98b2e", 0.2), hoverinfo="skip",
+    ))
+    ultimo = len(x) - 1
     _layout(
         fig,
-        height=290,
-        margin=dict(l=8, r=16, t=16, b=8),
-        hovermode="x unified",
-        xaxis=dict(type="category", title=dict(text="Año de inicio del contrato", font=dict(size=11)),
-                   showgrid=False, linecolor=GRILLA, tickfont=dict(size=11)),
-        yaxis=dict(range=[0, 108], ticksuffix=" %", gridcolor=GRILLA, zeroline=False, tickfont=dict(size=11),
-                   dtick=20),
+        height=300,
+        margin=dict(l=8, r=12, t=28, b=8),
+        hovermode="x",
+        # Rango fijo por índice para que la primera y la última categoría no queden pegadas al borde
+        xaxis=dict(type="category", range=[-0.25, ultimo + 0.25], showgrid=False, linecolor=GRILLA,
+                   tickfont=dict(size=10),
+                   title=dict(text="Año de inicio del contrato", font=dict(size=11)),
+                   showspikes=True, spikemode="across", spikecolor=TEXTO_2, spikethickness=1, spikedash="dot"),
+        yaxis=dict(range=[0, 108], ticksuffix=" %", gridcolor=GRILLA, zeroline=False, tickfont=dict(size=10.5),
+                   dtick=25),
     )
 
     # Conclusión: año con la brecha más grande (entre los que tienen al menos 3 obras)
@@ -513,82 +507,85 @@ def _grafico_atraso_dispersion(obras):
     return _a_json(fig), insight
 
 
-def _grafico_pagado_avance(obras, n=12):
-    """Mancuernas: avance físico contra % del contrato pagado, por contrato. Se muestran los
-    n contratos donde lo pagado más supera a lo construido."""
+# Tramos de la diferencia "% pagado - avance físico" (pp), de pago adelantado a obra adelantada.
+# Paleta divergente: vino (se pagó por delante de la obra) · gris neutro (al ritmo) · dorado
+# (la obra va por delante de lo pagado, que es lo habitual en contratos que pagan contra avance).
+# Vecinos validados con la skill dataviz (ΔE >= 15 entre tramos contiguos).
+TRAMOS_PAGO = [
+    ("pago_mucho", "Pagado 10 pp o más<br>por encima de lo construido", lambda b: b >= UMBRAL_ATRASO, "#7a2a24"),
+    ("pago_poco", "Pagado entre 2 y 10 pp<br>por encima", lambda b: 2 <= b < UMBRAL_ATRASO, "#cf6a52"),
+    ("ritmo", "Al ritmo de la obra<br>(diferencia menor a 2 pp)", lambda b: -2 < b < 2, "#d9d3cc"),
+    ("obra_poco", "Obra entre 2 y 10 pp<br>por delante del pago", lambda b: -UMBRAL_ATRASO < b <= -2, "#d9a73a"),
+    ("obra_mucho", "Obra 10 pp o más<br>por delante del pago", lambda b: b <= -UMBRAL_ATRASO, "#80621a"),
+]
+
+
+def _grafico_pagado_avance(obras):
+    """Barras divergentes: cuántos contratos pagan por delante, al ritmo o por detrás de la obra.
+    La diferencia es % del contrato pagado - avance físico (promedio de sus obras), en pp."""
     contratos = {}
     for o in obras:
         if o["pagado"] is None or not o["valor"] or o["valor"] <= 0 or o["avance"] is None:
             continue
         k = o["contrato"] or f"obra-{o['id']}"
-        c = contratos.setdefault(k, {"nombre": o["nombre"], "obras": 0, "avances": [],
+        c = contratos.setdefault(k, {"nombre": o["nombre"], "avances": [],
                                      "pct_pagado": 100 * o["pagado"] / o["valor"]})
-        c["obras"] += 1
         c["avances"].append(o["avance"])
     if not contratos:
         return None, "No hay contratos con valor, pagos y avance para estos filtros.", 0
     filas = []
-    for k, c in contratos.items():
+    for c in contratos.values():
         av = mean(c["avances"])
-        filas.append({"contrato": k, "nombre": c["nombre"], "obras": c["obras"], "avance": av,
-                      "pagado": c["pct_pagado"], "brecha": c["pct_pagado"] - av})
-    filas.sort(key=lambda f: f["brecha"], reverse=True)
-    sel = filas[:n]
-    etiquetas, vistas = [], set()
-    for f in sel:
-        e = _corto(f["nombre"], 34) + (f" ({f['obras']} obras)" if f["obras"] > 1 else "")
-        if e in vistas:  # dos contratos con el mismo nombre corto
-            e = f"{e} · {f['contrato']}"
-        vistas.add(e)
-        etiquetas.append(e)
-    etiquetas, sel = etiquetas[::-1], sel[::-1]  # Plotly dibuja de abajo hacia arriba: la mayor brecha arriba
+        filas.append({"nombre": c["nombre"], "avance": av, "pagado": c["pct_pagado"], "brecha": c["pct_pagado"] - av})
+    total = len(filas)
 
-    fig = go.Figure()
-    for alerta, color in ((False, "#d9cfc3"), (True, PRIMARIO)):
-        xs, ys = [], []
-        for e, f in zip(etiquetas, sel):
-            if (f["brecha"] >= UMBRAL_ATRASO) == alerta:
-                xs += [f["avance"], f["pagado"], None]
-                ys += [e, e, None]
-        if xs:
-            fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color=color, width=3 if alerta else 2),
-                                     hoverinfo="skip", showlegend=False))
-    datos = [[f["avance"], f["pagado"], f["brecha"]] for f in sel]
-    hover = ("<b>%{y}</b><br>Avance físico: %{customdata[0]:.1f} %<br>Pagado: %{customdata[1]:.1f} %"
-             "<br>Diferencia: %{customdata[2]:+.1f} pp<extra></extra>")
-    fig.add_trace(go.Scatter(x=[f["avance"] for f in sel], y=etiquetas, mode="markers", name="Avance físico",
-                             marker=dict(color=DORADO, size=11, line=dict(color="#fffdf9", width=1.5)),
-                             customdata=datos, hovertemplate=hover))
-    fig.add_trace(go.Scatter(
-        x=[f["pagado"] for f in sel], y=etiquetas, mode="markers+text", name="% del contrato pagado",
-        marker=dict(color=PRIMARIO, size=11, line=dict(color="#fffdf9", width=1.5)),
-        text=[f"{f['brecha']:+.0f} pp".replace("-", "−") if f["brecha"] >= UMBRAL_ATRASO else "" for f in sel],
-        textposition="middle right", textfont=dict(size=10.5, color=PRIMARIO),
-        customdata=datos, hovertemplate=hover,
+    tramos = []
+    for clave, etiqueta, regla, color in TRAMOS_PAGO:
+        sel = sorted((f for f in filas if regla(f["brecha"])), key=lambda f: -abs(f["brecha"]))
+        ejemplos = "<br>".join(f"· {_corto(f['nombre'], 40)} ({f['brecha']:+.0f} pp)".replace("-", "−")
+                               for f in sel[:4])
+        if len(sel) > 4:
+            ejemplos += f"<br>· y {len(sel) - 4} más"
+        tramos.append((clave, etiqueta, color, len(sel), ejemplos or "Ningún contrato"))
+    tramos = tramos[::-1]  # Plotly dibuja de abajo hacia arriba: el pago adelantado queda arriba
+
+    fig = go.Figure(go.Bar(
+        y=[t[1] for t in tramos], x=[t[3] for t in tramos], orientation="h", width=0.66,
+        marker=dict(color=[t[2] for t in tramos], line=dict(color="#fffdf9", width=1)),
+        text=[f"<b>{t[3]}</b>  {_pct(100 * t[3] / total)}" for t in tramos], textposition="outside",
+        cliponaxis=False, textfont=dict(size=11, color=TEXTO),
+        customdata=[t[4] for t in tramos],
+        hovertemplate="<b>%{x} contratos</b><br>%{customdata}<extra></extra>",
     ))
+    maximo = max(t[3] for t in tramos)
     _layout(
         fig,
-        height=max(240, 30 * len(sel) + 60),
-        margin=dict(l=24, r=40, t=8, b=8),
-        xaxis=dict(range=[-2, 105], ticksuffix=" %", gridcolor=GRILLA, zeroline=False, tickfont=dict(size=10),
-                   title=dict(text="Porcentaje", font=dict(size=11))),
-        yaxis=dict(tickfont=dict(size=11, color=TEXTO), automargin=True),
+        height=300,
+        margin=dict(l=8, r=8, t=8, b=8),
+        bargap=0.25,
+        xaxis=dict(range=[0, maximo * 1.45 + 1], visible=False),
+        yaxis=dict(tickfont=dict(size=10.5, color=TEXTO), automargin=True),
+        # Línea que separa "se pagó de más" (arriba) de "la obra va adelante" (abajo)
+        shapes=[dict(type="line", xref="paper", x0=0, x1=1, y0=2.5, y1=2.5, line=dict(color=GRILLA, width=1)),
+                dict(type="line", xref="paper", x0=0, x1=1, y0=1.5, y1=1.5, line=dict(color=GRILLA, width=1))],
     )
-    n_mas = sum(f["brecha"] > 0 for f in filas)
+    n_mas = sum(f["brecha"] >= 2 for f in filas)
     n_alerta = sum(f["brecha"] >= UMBRAL_ATRASO for f in filas)
-    top = filas[0]
+    n_obra = sum(f["brecha"] <= -2 for f in filas)
     if n_alerta:
-        insight = (f"En {_plural(n_mas, 'contrato', 'contratos')} de {len(filas)} se ha pagado más de lo construido; "
+        top = max(filas, key=lambda f: f["brecha"])
+        insight = (f"En {_plural(n_mas, 'contrato', 'contratos')} de {total} se ha pagado más de lo construido; "
                    f"en {n_alerta} la diferencia es de {UMBRAL_ATRASO} pp o más. La mayor: "
                    f"{_corto(top['nombre'], 70)} ({_pct(top['pagado'])} pagado con {_pct(top['avance'])} de avance).")
     elif n_mas:
-        insight = (f"En {_plural(n_mas, 'contrato', 'contratos')} de {len(filas)} lo pagado supera lo construido, "
+        insight = (f"En {_plural(n_mas, 'contrato', 'contratos')} de {total} lo pagado supera lo construido, "
                    f"pero en ninguno por {UMBRAL_ATRASO} pp o más.")
-    elif len(filas) == 1:
+    elif total == 1:
         insight = "En el único contrato con datos, lo pagado no supera el avance físico."
     else:
-        insight = f"En los {len(filas)} contratos con datos, lo pagado no supera el avance físico."
-    return _a_json(fig), insight, len(filas)
+        insight = (f"En ninguno de los {total} contratos lo pagado supera lo construido"
+                   + (f"; en {n_obra} la obra va por delante del pago." if n_obra else "."))
+    return _a_json(fig), insight, total
 
 
 def _grafico_atraso_etapa(obras):
