@@ -131,7 +131,7 @@ function GrupoAnalisis({ tipo, children }) {
 }
 
 /** Tarjeta de gráfico estándar: título, subtítulo, tipo de gráfico, leyenda opcional, gráfico e insight. */
-function TarjetaGrafico({ titulo, sub, tipoGrafico, bloque, leyenda, nota, icono = "flag", className = "" }) {
+function TarjetaGrafico({ titulo, sub, tipoGrafico, bloque, leyenda, nota, icono = "flag", className = "", llenar = false }) {
   return (
     <section className={`card chart-card ${className}`}>
       <div className="chart-card-head">
@@ -142,7 +142,7 @@ function TarjetaGrafico({ titulo, sub, tipoGrafico, bloque, leyenda, nota, icono
         {tipoGrafico && <span className="pill">{tipoGrafico}</span>}
       </div>
       {leyenda && bloque?.figura && <div className="chart-legend chart-legend-wrap">{leyenda}</div>}
-      {bloque && <PlotlyChart figura={bloque.figura} vacio={bloque.insight} />}
+      {bloque && <PlotlyChart figura={bloque.figura} vacio={bloque.insight} llenar={llenar} />}
       {nota && bloque?.figura && <p className="muted xsmall chart-nota">{nota}</p>}
       {bloque?.figura && <Insight icon={icono}>{bloque.insight}</Insight>}
     </section>
@@ -312,6 +312,7 @@ function VistaHechos({ datos, filtros, setFiltros, error }) {
             sub="Avance programado contra ejecutado de cada obra. Las que caen en la franja roja van 10 pp o más por debajo de la diagonal."
             tipoGrafico="Dispersión"
             bloque={datos?.atraso_dispersion}
+            llenar
           />
           <TarjetaGrafico
             titulo="¿Qué localidades concentran más obras con problemas?"

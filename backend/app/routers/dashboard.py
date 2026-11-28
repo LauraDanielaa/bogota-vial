@@ -470,25 +470,22 @@ def _grafico_atraso_dispersion(obras):
             hovertemplate="<b>%{customdata[0]}</b><br>%{customdata[1]}<br>Programado: %{x:.1f} %"
                           "<br>Ejecutado: %{y:.1f} %<br>Atraso: %{customdata[2]:.1f} pp<extra></extra>",
         ))
-    # Las tres obras más alejadas de la diagonal llevan su nombre
-    peores = sorted(pts, key=lambda o: o["programado"] - o["avance"], reverse=True)[:3]
+    # Los nombres de las obras se ven al pasar el cursor (sin flechas que crucen el gráfico);
+    # la más alejada de la diagonal se nombra en la conclusión.
+    peores = sorted(pts, key=lambda o: o["programado"] - o["avance"], reverse=True)[:1]
     anotaciones = [
-        dict(x=o["programado"], y=o["avance"], text=_corto(o["nombre"], 26), showarrow=True, arrowhead=0,
-             arrowcolor=TEXTO_2, ax=-46, ay=-26 - 18 * i, font=dict(size=10.5, color=TEXTO),
-             bgcolor="rgba(255,253,249,0.85)")
-        for i, o in enumerate(peores) if o["id"] in ids_atrasadas
-    ]
-    anotaciones += [
         dict(x=8, y=97, xanchor="left", showarrow=False, text="Diagonal: ejecutado = programado",
              font=dict(size=10.5, color=TEXTO_2)),
-        dict(x=97, y=6, xanchor="right", showarrow=False, text=f"Zona de atraso (≥ {UMBRAL_ATRASO} pp)",
+        # En la parte baja de la franja, donde no tapa ningún punto
+        dict(x=56, y=7, xanchor="left", showarrow=False, text=f"Zona de atraso (≥ {UMBRAL_ATRASO} pp)",
              font=dict(size=10.5, color=PRIMARIO)),
     ]
     _layout(
         fig,
-        height=380,
+        height=420,
         showlegend=True,
-        legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0, font=dict(size=11, color=TEXTO)),
+        legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0.5, xanchor="center",
+                    font=dict(size=11, color=TEXTO)),
         margin=dict(l=8, r=16, t=36, b=8),
         annotations=anotaciones,
         xaxis=dict(range=[-2, 103], ticksuffix=" %", gridcolor=GRILLA, zeroline=False, tickfont=dict(size=10),
