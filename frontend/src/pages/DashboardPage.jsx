@@ -93,8 +93,66 @@ function SelectorVista({ vista, onCambiar }) {
 }
 
 /* =====================================================================
-   Vista "Hechos": datos observados
+   Vista "Hechos": datos observados, agrupados por tipo de análisis
    ===================================================================== */
+
+// Tipos de análisis: qué mira cada bloque (se explica en letra pequeña bajo el título)
+const ANALISIS = {
+  univariado: {
+    etiqueta: "Univariado",
+    titulo: "Una variable a la vez",
+    nota: "Describe una sola variable: cómo se reparten las obras entre categorías o valores, sin compararla con otra.",
+  },
+  bivariado: {
+    etiqueta: "Bivariado",
+    titulo: "Dos variables cruzadas",
+    nota: "Cruza dos variables para ver si se relacionan: lo programado frente a lo ejecutado, lo pagado frente a lo construido o el atraso según la etapa o el tipo de contrato.",
+  },
+  multivariado: {
+    etiqueta: "Multivariado",
+    titulo: "Varias variables a la vez",
+    nota: "Combina tres o más variables en un mismo gráfico para encontrar patrones que no se ven al mirarlas por separado.",
+  },
+};
+
+/** Encabezado de un bloque de análisis, con su aclaración en letra pequeña. */
+function GrupoAnalisis({ tipo, children }) {
+  const a = ANALISIS[tipo];
+  return (
+    <section className={`analisis analisis-${tipo}`} aria-labelledby={`analisis-${tipo}`}>
+      <header className="analisis-head">
+        <span className="analisis-tag">{a.etiqueta}</span>
+        <h2 id={`analisis-${tipo}`}>{a.titulo}</h2>
+        <p className="analisis-nota">{a.nota}</p>
+      </header>
+      {children}
+    </section>
+  );
+}
+
+/** Tarjeta de gráfico estándar: título, subtítulo, tipo de gráfico, leyenda opcional, gráfico e insight. */
+function TarjetaGrafico({ titulo, sub, tipoGrafico, bloque, leyenda, nota, icono = "flag", className = "" }) {
+  return (
+    <section className={`card chart-card ${className}`}>
+      <div className="chart-card-head">
+        <div>
+          <h2>{titulo}</h2>
+          <p className="chart-sub">{sub}</p>
+        </div>
+        {tipoGrafico && <span className="pill">{tipoGrafico}</span>}
+      </div>
+      {leyenda && bloque?.figura && <div className="chart-legend chart-legend-wrap">{leyenda}</div>}
+      {bloque && <PlotlyChart figura={bloque.figura} vacio={bloque.insight} />}
+      {nota && bloque?.figura && <p className="muted xsmall chart-nota">{nota}</p>}
+      {bloque?.figura && <Insight icon={icono}>{bloque.insight}</Insight>}
+    </section>
+  );
+}
+
+const Punto = ({ color, forma = "circulo" }) => (
+  <span className={`legend-punto legend-punto-${forma}`} style={{ background: color }} />
+);
+
 function VistaHechos({ datos, filtros, setFiltros, error }) {
   const set = (k) => (v) => setFiltros((f) => ({ ...f, [k]: v }));
   const nFiltros = Object.values(filtros).filter(Boolean).length;
@@ -147,84 +205,167 @@ function VistaHechos({ datos, filtros, setFiltros, error }) {
 
       <KpiRow stats={r ?? {}} layout="stacked" />
 
-      <div className="dash-row dash-row-1">
-        <section className="card chart-card">
-          <div className="chart-card-head">
-            <div>
-              <h2>¿El avance sigue lo previsto?</h2>
-              <p className="chart-sub">Avance físico promedio programado vs. ejecutado, según el año de inicio del contrato</p>
+      {/* ------------------------------ Univariado ------------------------------ */}
+      <GrupoAnalisis tipo="univariado">
+        <div className="dash-row dash-row-2">
+          <section className="card chart-card">
+            <div className="chart-card-head">
+              <div>
+                <h2>¿En qué estado están las obras?</h2>
+                <p className="chart-sub">
+                  Distribución de {r ? `las ${r.total} obras` : "las obras"} según su estado de seguimiento
+                </p>
+              </div>
+              <span className="pill">Dona</span>
             </div>
-            {datos?.avance_anio.rango && <span className="pill">{datos.avance_anio.rango}</span>}
-          </div>
-          <div className="chart-legend">
-            <span className="legend-line legend-line-prog" /> Programado
-            <span className="legend-line legend-line-eje" /> Ejecutado
-            <span className="chart-legend-right">El tamaño del punto indica cuántas obras empezaron ese año</span>
-          </div>
-          {datos && <PlotlyChart figura={datos.avance_anio.figura} vacio={datos.avance_anio.insight} llenar />}
-          {datos?.avance_anio.figura && <Insight>{datos.avance_anio.insight}</Insight>}
-        </section>
+            {datos && !datos.estados.figura && <p className="chart-vacio">{datos.estados.insight}</p>}
+            {datos?.estados.figura && (
+              <div className="dona-wrap">
+                <PlotlyChart figura={datos.estados.figura} className="dona-plotly" />
+                <table className="dona-legend">
+                  <tbody>
+                    {datos.estados.leyenda.map((e) => (
+                      <tr key={e.estado}>
+                        <td>
+                          <span className="legend-square" style={{ background: e.color }} />
+                          {e.etiqueta}
+                        </td>
+                        <td className="num strong">{e.n}</td>
+                        <td className="num muted">{pct(e.pct, 1)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {datos?.estados.figura && <Insight>{datos.estados.insight}</Insight>}
+          </section>
 
-        <section className="card chart-card">
-          <div className="chart-card-head">
-            <div>
-              <h2>El avance no es igual en toda la ciudad</h2>
-              <p className="chart-sub">
-                Avance físico promedio por localidad · {datos?.avance_localidad.n_localidades ?? "—"} localidades
-              </p>
-            </div>
-            <span className="pill">Promedio general: {r?.avance != null ? pct(r.avance) : "—"}</span>
-          </div>
-          {datos && <PlotlyChart figura={datos.avance_localidad.figura} vacio={datos.avance_localidad.insight} />}
-          {datos?.avance_localidad.figura && <Insight icon="trendUp">{datos.avance_localidad.insight}</Insight>}
-        </section>
-      </div>
+          <TarjetaGrafico
+            titulo="¿Qué intervenciones predominan?"
+            sub="Número de obras por etapa de la intervención"
+            tipoGrafico="Barras"
+            bloque={datos?.etapas}
+            icono="trendUp"
+          />
+        </div>
+      </GrupoAnalisis>
 
-      <div className="dash-row dash-row-2">
-        <section className="card chart-card">
-          <div className="chart-card-head">
-            <div>
-              <h2>¿En qué estado están las obras?</h2>
-              <p className="chart-sub">
-                Distribución de {r ? `las ${r.total} obras` : "las obras"} según su estado de seguimiento
-              </p>
+      {/* ------------------------------ Bivariado ------------------------------ */}
+      <GrupoAnalisis tipo="bivariado">
+        <div className="dash-row dash-row-1">
+          <section className="card chart-card">
+            <div className="chart-card-head">
+              <div>
+                <h2>¿El avance sigue lo previsto?</h2>
+                <p className="chart-sub">Avance físico promedio programado vs. ejecutado, según el año de inicio del contrato</p>
+              </div>
+              {datos?.avance_anio.rango && <span className="pill">{datos.avance_anio.rango}</span>}
             </div>
-          </div>
-          {datos && !datos.estados.figura && <p className="chart-vacio">{datos.estados.insight}</p>}
-          {datos?.estados.figura && (
-            <div className="dona-wrap">
-              <PlotlyChart figura={datos.estados.figura} className="dona-plotly" />
-              <table className="dona-legend">
-                <tbody>
-                  {datos.estados.leyenda.map((e) => (
-                    <tr key={e.estado}>
-                      <td>
-                        <span className="legend-square" style={{ background: e.color }} />
-                        {e.etiqueta}
-                      </td>
-                      <td className="num strong">{e.n}</td>
-                      <td className="num muted">{pct(e.pct, 1)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="chart-legend">
+              <span className="legend-line legend-line-prog" /> Programado
+              <span className="legend-line legend-line-eje" /> Ejecutado
+              <span className="chart-legend-right">El tamaño del punto indica cuántas obras empezaron ese año</span>
             </div>
-          )}
-          {datos?.estados.figura && <Insight>{datos.estados.insight}</Insight>}
-        </section>
+            {datos && <PlotlyChart figura={datos.avance_anio.figura} vacio={datos.avance_anio.insight} llenar />}
+            {datos?.avance_anio.figura && <Insight>{datos.avance_anio.insight}</Insight>}
+          </section>
 
-        <section className="card chart-card">
-          <div className="chart-card-head">
-            <div>
-              <h2>¿Qué intervenciones predominan?</h2>
-              <p className="chart-sub">Número de obras por etapa de la intervención</p>
+          <section className="card chart-card">
+            <div className="chart-card-head">
+              <div>
+                <h2>El avance no es igual en toda la ciudad</h2>
+                <p className="chart-sub">
+                  Avance físico promedio por localidad · {datos?.avance_localidad.n_localidades ?? "—"} localidades
+                </p>
+              </div>
+              <span className="pill">Promedio general: {r?.avance != null ? pct(r.avance) : "—"}</span>
             </div>
-            {r && <span className="pill">Total: {r.total}</span>}
-          </div>
-          {datos && <PlotlyChart figura={datos.etapas.figura} vacio={datos.etapas.insight} />}
-          {datos?.etapas.figura && <Insight icon="trendUp">{datos.etapas.insight}</Insight>}
-        </section>
-      </div>
+            {datos && <PlotlyChart figura={datos.avance_localidad.figura} vacio={datos.avance_localidad.insight} />}
+            {datos?.avance_localidad.figura && <Insight icon="trendUp">{datos.avance_localidad.insight}</Insight>}
+          </section>
+        </div>
+
+        <div className="dash-row dash-row-2">
+          <TarjetaGrafico
+            titulo="¿Qué obras están atrasadas?"
+            sub="Avance programado contra ejecutado de cada obra. Las que caen en la franja roja van 10 pp o más por debajo de la diagonal."
+            tipoGrafico="Dispersión"
+            bloque={datos?.atraso_dispersion}
+          />
+          <TarjetaGrafico
+            titulo="¿Qué localidades concentran más obras con problemas?"
+            sub="Obras retrasadas y suspendidas en cada localidad"
+            tipoGrafico="Barras apiladas"
+            bloque={datos?.problemas_localidad}
+          />
+        </div>
+
+        <div className="dash-row dash-row-2">
+          <TarjetaGrafico
+            titulo="¿Cuánto atraso hay por etapa?"
+            sub="Distribución del atraso (programado − ejecutado) en cada etapa: la caja va del primer al tercer cuartil, la raya es la mediana y cada punto es una obra."
+            tipoGrafico="Caja"
+            bloque={datos?.atraso_etapa}
+          />
+          <TarjetaGrafico
+            titulo="¿Qué tipo de contrato se atrasa más?"
+            sub="Cómo se reparte el atraso en cada tipo de contrato. Cuanto más a la derecha está la curva, más atraso tiene ese tipo. Las rayas de abajo son las obras."
+            tipoGrafico="Densidad"
+            bloque={datos?.atraso_tipo}
+            nota={
+              datos?.atraso_tipo.n_fuera
+                ? `Las líneas punteadas marcan la mediana de cada tipo. ${numero(datos.atraso_tipo.n_fuera)} ${
+                    datos.atraso_tipo.n_fuera === 1 ? "obra queda fuera" : "obras quedan fuera"
+                  } por pertenecer a tipos con menos de ${datos.atraso_tipo.min_obras} obras.`
+                : "Las líneas punteadas marcan la mediana de cada tipo."
+            }
+          />
+        </div>
+
+        <TarjetaGrafico
+          titulo="¿Se paga al ritmo de la obra?"
+          sub={`Avance físico contra porcentaje del contrato pagado. Se muestran los contratos donde lo pagado más supera a lo construido${
+            datos?.pagado_avance.n_contratos ? `, de ${numero(datos.pagado_avance.n_contratos)} con datos` : ""
+          }.`}
+          tipoGrafico="Mancuernas"
+          bloque={datos?.pagado_avance}
+          leyenda={
+            <>
+              <span className="legend-item">
+                <Punto color="#b9a26a" /> Avance físico
+              </span>
+              <span className="legend-item">
+                <Punto color="#9a3b33" /> % del contrato pagado
+              </span>
+              <span className="legend-item">
+                <span className="legend-barra" /> Se ha pagado 10 pp o más por encima de lo construido
+              </span>
+            </>
+          }
+          nota="Varias obras pueden compartir un contrato: lo pagado y el valor se cuentan una sola vez por contrato."
+        />
+      </GrupoAnalisis>
+
+      {/* ------------------------------ Multivariado ------------------------------ */}
+      <GrupoAnalisis tipo="multivariado">
+        <TarjetaGrafico
+          titulo="¿Qué localidades combinan poco avance, mucho atraso y mucho dinero?"
+          sub="Cuatro variables por localidad: avance (horizontal), atraso (vertical), valor contratado (tamaño de la burbuja) y porcentaje de obras con problemas (color)."
+          tipoGrafico="Burbujas"
+          bloque={datos?.burbujas_localidad}
+          nota="Las líneas punteadas marcan el promedio de las localidades: arriba a la izquierda quedan las que van peor en avance y en atraso."
+        />
+        <TarjetaGrafico
+          titulo="¿Cómo se comporta cada localidad en conjunto?"
+          sub={`Perfil de ${
+            datos?.perfil_localidad.n_localidades ?? "las"
+          } localidades en 6 indicadores. El color indica la posición relativa de cada localidad dentro de su columna; el texto, el valor real.`}
+          tipoGrafico="Mapa de calor"
+          bloque={datos?.perfil_localidad}
+          nota="Más oscuro = más alto dentro de la columna. En avance y % pagado, más alto es mejor; en atraso, predios pendientes y obras con problemas, más alto es más preocupante."
+        />
+      </GrupoAnalisis>
 
       <p className="dash-fuentes">
         Fuentes: visor de obras del IDU y SECOP II (datos abiertos).

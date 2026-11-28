@@ -8,8 +8,9 @@ Avance físico = avance_ejecutado. avance_programado se usa como referencia.
 """
 
 import json
+import math
 from collections import Counter, defaultdict
-from statistics import mean
+from statistics import mean, median, quantiles, stdev
 
 import plotly.graph_objects as go
 from fastapi import APIRouter, Query
@@ -43,7 +44,7 @@ PLURAL_ESTADO = {
 COLOR_ESTADO = {
     "En ejecución": PRIMARIO,
     "Retrasada": "#c98b2e",
-    "Suspendida": "#d2665a",
+    "Suspendida": "#4f6d8f",  # tono frío: se distingue del ámbar de "Retrasada" (validado)
     "Finalizada": DORADO,
     "Caducada": "#7a4a40",
     "Sin dato": "#cfc6bb",
@@ -123,14 +124,17 @@ def _cargar_obras():
     fuentes = fuentes_riesgo()
     filas = fetch_all(
         f"""
-        SELECT s.objectid, nombre, etapa, contrato_tipo, estado_seguimiento,
-               avance_ejecutado, avance_programado,
-               localidad_codigo, localidad_nombre,
+        SELECT s.objectid, s.nombre, s.etapa, s.contrato_tipo, s.estado_seguimiento,
+               s.avance_ejecutado, s.avance_programado,
+               s.localidad_codigo, s.localidad_nombre,
                extract(year FROM s.fecha_inicio)::int AS anio_inicio,
-               fecha_actualizacion, s.secop_url,
+               s.fecha_actualizacion, s.secop_url,
                coalesce(r.nivel, 'Sin calcular') AS riesgo_nivel,
-               r.probabilidad AS riesgo_probabilidad
+               r.probabilidad AS riesgo_probabilidad,
+               s.contrato, s.valor_contrato, s.total_pagado, s.brecha_pp,
+               co.predios_pendientes
         FROM v_obras_seguimiento s
+        LEFT JOIN clean_obras co ON co.objectid = s.objectid   -- predios (no pasan a obras_integradas)
         LEFT JOIN {fuentes["riesgo_obra"]} r ON r.objectid = s.objectid AND r.version = {fuentes["version"]}
         """
     )
@@ -153,6 +157,12 @@ def _cargar_obras():
                 "riesgo": f["riesgo_nivel"],
                 "prob_riesgo": _num(f["riesgo_probabilidad"]),
                 "secop_url": f["secop_url"],
+                # Para los análisis bivariados y multivariados
+                "contrato": f["contrato"],
+                "valor": _num(f["valor_contrato"]),
+                "pagado": _num(f["total_pagado"]),
+                "atraso": _num(f["brecha_pp"]),  # programado - ejecutado, en pp (positivo = atraso)
+                "predios_pendientes": f["predios_pendientes"],
             }
         )
     return obras
@@ -386,6 +396,552 @@ def _grafico_etapas(obras):
     return _a_json(fig), insight
 
 
+# ---------------------------------------------------------------------------
+# Análisis bivariados y multivariados (pestaña "Hechos": datos observados)
+#
+# Atraso = avance programado - avance ejecutado, en puntos porcentuales (brecha_pp
+# de v_obras_seguimiento). Positivo = la obra va por debajo de lo programado.
+# Obras "con problemas" = retrasadas + suspendidas (clasificar_obra, 05_indicadores.sql).
+# Varias obras pueden compartir un contrato: el valor y lo pagado se cuentan una sola
+# vez por contrato.
+# ---------------------------------------------------------------------------
+UMBRAL_ATRASO = 10  # pp, el mismo umbral de clasificar_obra
+PROBLEMAS = ("Retrasada", "Suspendida")
+ETAPAS_PRINCIPALES = ["Estudios y Diseños", "Construcción", "Conservación"]
+OTRAS_ETAPAS = "Otras etapas"
+# Rampa secuencial de un solo tono (vino) para la escala de color de burbujas y mapa de calor
+RAMPA_VINO = [[0, "#f7eee3"], [0.35, "#e5b9a0"], [0.7, "#b8564a"], [1, "#5e1d19"]]
+# Colores de los tipos de contrato en las curvas de densidad (validados con todos los pares)
+COLORES_TIPO = ["#9a3b33", "#e3a000", "#4d74b8", "#2e9c8a"]
+MIN_OBRAS_DENSIDAD = 4  # con menos obras una curva de densidad no dice nada
+
+
+def _corto(nombre, n=38):
+    """Nombre corto para etiquetas: lo que va antes del primer ' - ', recortado."""
+    base = (nombre or "Obra").split(" - ")[0].strip()
+    return base if len(base) <= n else base[: n - 1].rstrip() + "…"
+
+
+def _pesos_cortos(v):
+    """1.234.567.890.123 -> '$ 1,2 billones'; 350.000.000.000 -> '$ 350 mil M'."""
+    if v is None:
+        return "sin dato"
+    if v >= 1e12:
+        return f"$ {_num_es(v / 1e12, 1)} billones"
+    if v >= 1e9:
+        return f"$ {_num_es(v / 1e9)} mil M"
+    return f"$ {_num_es(v / 1e6)} M"
+
+
+def _rgba(hex_color, alfa):
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    return f"rgba({r},{g},{b},{alfa})"
+
+
+def _cuartiles(vals):
+    """(q1, mediana, q3) con el mismo método que usa Plotly en el diagrama de caja."""
+    if len(vals) == 1:
+        return vals[0], vals[0], vals[0]
+    q1, q2, q3 = quantiles(vals, n=4, method="inclusive")
+    return q1, q2, q3
+
+
+# ----------------------------- Bivariado ----------------------------------
+def _grafico_atraso_dispersion(obras):
+    """Dispersión: avance programado (x) contra ejecutado (y) de cada obra, con la diagonal
+    de 'al día' y la franja de atraso (10 pp o más por debajo)."""
+    pts = [o for o in obras if o["avance"] is not None and o["programado"] is not None]
+    if len(pts) < 2:
+        return None, "No hay suficientes obras con avance programado y ejecutado para estos filtros."
+    ids_atrasadas = {o["id"] for o in pts if o["programado"] - o["avance"] >= UMBRAL_ATRASO}
+    grupos = [
+        ("Al día o con atraso menor a 10 pp", [o for o in pts if o["id"] not in ids_atrasadas], DORADO, 8),
+        ("Atrasadas (10 pp o más)", [o for o in pts if o["id"] in ids_atrasadas], PRIMARIO, 10),
+    ]
+    fig = go.Figure()
+    # Franja de atraso: debajo de la línea y = x - 10
+    fig.add_shape(type="path", path=f"M {UMBRAL_ATRASO},0 L 100,0 L 100,{100 - UMBRAL_ATRASO} Z",
+                  fillcolor=_rgba(PRIMARIO, 0.07), line=dict(width=0), layer="below")
+    fig.add_shape(type="line", x0=0, y0=0, x1=100, y1=100, line=dict(color=TEXTO_2, width=1.5, dash="dash"),
+                  layer="below")
+    for nombre, sel, color, tam in grupos:
+        if not sel:
+            continue
+        fig.add_trace(go.Scatter(
+            x=[o["programado"] for o in sel], y=[o["avance"] for o in sel], mode="markers", name=nombre,
+            marker=dict(color=color, size=tam, opacity=0.85, line=dict(color="#fffdf9", width=1.2)),
+            customdata=[[_corto(o["nombre"], 60), o["localidad"] or "Sin localidad", o["programado"] - o["avance"]]
+                        for o in sel],
+            hovertemplate="<b>%{customdata[0]}</b><br>%{customdata[1]}<br>Programado: %{x:.1f} %"
+                          "<br>Ejecutado: %{y:.1f} %<br>Atraso: %{customdata[2]:.1f} pp<extra></extra>",
+        ))
+    # Las tres obras más alejadas de la diagonal llevan su nombre
+    peores = sorted(pts, key=lambda o: o["programado"] - o["avance"], reverse=True)[:3]
+    anotaciones = [
+        dict(x=o["programado"], y=o["avance"], text=_corto(o["nombre"], 26), showarrow=True, arrowhead=0,
+             arrowcolor=TEXTO_2, ax=-46, ay=-26 - 18 * i, font=dict(size=10.5, color=TEXTO),
+             bgcolor="rgba(255,253,249,0.85)")
+        for i, o in enumerate(peores) if o["id"] in ids_atrasadas
+    ]
+    anotaciones += [
+        dict(x=8, y=97, xanchor="left", showarrow=False, text="Diagonal: ejecutado = programado",
+             font=dict(size=10.5, color=TEXTO_2)),
+        dict(x=97, y=6, xanchor="right", showarrow=False, text=f"Zona de atraso (≥ {UMBRAL_ATRASO} pp)",
+             font=dict(size=10.5, color=PRIMARIO)),
+    ]
+    _layout(
+        fig,
+        height=380,
+        showlegend=True,
+        legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0, font=dict(size=11, color=TEXTO)),
+        margin=dict(l=8, r=16, t=36, b=8),
+        annotations=anotaciones,
+        xaxis=dict(range=[-2, 103], ticksuffix=" %", gridcolor=GRILLA, zeroline=False, tickfont=dict(size=10),
+                   title=dict(text="Avance programado", font=dict(size=11))),
+        yaxis=dict(range=[-2, 103], ticksuffix=" %", gridcolor=GRILLA, zeroline=False, tickfont=dict(size=10),
+                   title=dict(text="Avance ejecutado", font=dict(size=11))),
+    )
+    peor = peores[0]
+    n_at = len(ids_atrasadas)
+    if n_at:
+        insight = (f"{_plural(n_at, 'obra está', 'obras están')} {UMBRAL_ATRASO} pp o más por debajo de la "
+                   f"diagonal, de {len(pts)} con avance. La más alejada es {_corto(peor['nombre'], 70)} "
+                   f"({_num_es(peor['programado'] - peor['avance'], 1)} pp).")
+    else:
+        insight = f"Ninguna de las {len(pts)} obras se aleja {UMBRAL_ATRASO} pp o más de la diagonal."
+    return _a_json(fig), insight
+
+
+def _grafico_pagado_avance(obras, n=12):
+    """Mancuernas: avance físico contra % del contrato pagado, por contrato. Se muestran los
+    n contratos donde lo pagado más supera a lo construido."""
+    contratos = {}
+    for o in obras:
+        if o["pagado"] is None or not o["valor"] or o["valor"] <= 0 or o["avance"] is None:
+            continue
+        k = o["contrato"] or f"obra-{o['id']}"
+        c = contratos.setdefault(k, {"nombre": o["nombre"], "obras": 0, "avances": [],
+                                     "pct_pagado": 100 * o["pagado"] / o["valor"]})
+        c["obras"] += 1
+        c["avances"].append(o["avance"])
+    if not contratos:
+        return None, "No hay contratos con valor, pagos y avance para estos filtros.", 0
+    filas = []
+    for k, c in contratos.items():
+        av = mean(c["avances"])
+        filas.append({"contrato": k, "nombre": c["nombre"], "obras": c["obras"], "avance": av,
+                      "pagado": c["pct_pagado"], "brecha": c["pct_pagado"] - av})
+    filas.sort(key=lambda f: f["brecha"], reverse=True)
+    sel = filas[:n]
+    etiquetas, vistas = [], set()
+    for f in sel:
+        e = _corto(f["nombre"], 34) + (f" ({f['obras']} obras)" if f["obras"] > 1 else "")
+        if e in vistas:  # dos contratos con el mismo nombre corto
+            e = f"{e} · {f['contrato']}"
+        vistas.add(e)
+        etiquetas.append(e)
+    etiquetas, sel = etiquetas[::-1], sel[::-1]  # Plotly dibuja de abajo hacia arriba: la mayor brecha arriba
+
+    fig = go.Figure()
+    for alerta, color in ((False, "#d9cfc3"), (True, PRIMARIO)):
+        xs, ys = [], []
+        for e, f in zip(etiquetas, sel):
+            if (f["brecha"] >= UMBRAL_ATRASO) == alerta:
+                xs += [f["avance"], f["pagado"], None]
+                ys += [e, e, None]
+        if xs:
+            fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color=color, width=3 if alerta else 2),
+                                     hoverinfo="skip", showlegend=False))
+    datos = [[f["avance"], f["pagado"], f["brecha"]] for f in sel]
+    hover = ("<b>%{y}</b><br>Avance físico: %{customdata[0]:.1f} %<br>Pagado: %{customdata[1]:.1f} %"
+             "<br>Diferencia: %{customdata[2]:+.1f} pp<extra></extra>")
+    fig.add_trace(go.Scatter(x=[f["avance"] for f in sel], y=etiquetas, mode="markers", name="Avance físico",
+                             marker=dict(color=DORADO, size=11, line=dict(color="#fffdf9", width=1.5)),
+                             customdata=datos, hovertemplate=hover))
+    fig.add_trace(go.Scatter(
+        x=[f["pagado"] for f in sel], y=etiquetas, mode="markers+text", name="% del contrato pagado",
+        marker=dict(color=PRIMARIO, size=11, line=dict(color="#fffdf9", width=1.5)),
+        text=[f"{f['brecha']:+.0f} pp".replace("-", "−") if f["brecha"] >= UMBRAL_ATRASO else "" for f in sel],
+        textposition="middle right", textfont=dict(size=10.5, color=PRIMARIO),
+        customdata=datos, hovertemplate=hover,
+    ))
+    _layout(
+        fig,
+        height=max(240, 30 * len(sel) + 60),
+        margin=dict(l=24, r=40, t=8, b=8),
+        xaxis=dict(range=[-2, 105], ticksuffix=" %", gridcolor=GRILLA, zeroline=False, tickfont=dict(size=10),
+                   title=dict(text="Porcentaje", font=dict(size=11))),
+        yaxis=dict(tickfont=dict(size=11, color=TEXTO), automargin=True),
+    )
+    n_mas = sum(f["brecha"] > 0 for f in filas)
+    n_alerta = sum(f["brecha"] >= UMBRAL_ATRASO for f in filas)
+    top = filas[0]
+    if n_alerta:
+        insight = (f"En {_plural(n_mas, 'contrato', 'contratos')} de {len(filas)} se ha pagado más de lo construido; "
+                   f"en {n_alerta} la diferencia es de {UMBRAL_ATRASO} pp o más. La mayor: "
+                   f"{_corto(top['nombre'], 70)} ({_pct(top['pagado'])} pagado con {_pct(top['avance'])} de avance).")
+    elif n_mas:
+        insight = (f"En {_plural(n_mas, 'contrato', 'contratos')} de {len(filas)} lo pagado supera lo construido, "
+                   f"pero en ninguno por {UMBRAL_ATRASO} pp o más.")
+    elif len(filas) == 1:
+        insight = "En el único contrato con datos, lo pagado no supera el avance físico."
+    else:
+        insight = f"En los {len(filas)} contratos con datos, lo pagado no supera el avance físico."
+    return _a_json(fig), insight, len(filas)
+
+
+def _grafico_atraso_etapa(obras):
+    """Diagrama de caja: distribución del atraso en cada etapa, con todas las obras como puntos."""
+    grupos = defaultdict(list)
+    for o in obras:
+        if o["atraso"] is None:
+            continue
+        g = o["etapa"] if o["etapa"] in ETAPAS_PRINCIPALES else OTRAS_ETAPAS
+        grupos[g].append(o)
+    if not grupos:
+        return None, "No hay obras con atraso calculado para estos filtros."
+    stats = {g: _cuartiles(sorted(o["atraso"] for o in os)) for g, os in grupos.items()}
+    orden = sorted(grupos, key=lambda g: stats[g][1], reverse=True)  # mayor mediana a la izquierda
+
+    fig = go.Figure()
+    atipicas = []
+    for g in orden:
+        os = grupos[g]
+        q1, med, q3 = stats[g]
+        limite = q3 + 1.5 * (q3 - q1)
+        atipicas += [(g, o) for o in os if len(os) >= 4 and o["atraso"] > limite]
+        fig.add_trace(go.Box(
+            y=[o["atraso"] for o in os], name=f"{g}<br><span style='font-size:10px'>{len(os)} obras</span>",
+            boxpoints="all", jitter=0.5, pointpos=0, boxmean=False,
+            marker=dict(color=PRIMARIO, size=5, opacity=0.55),
+            line=dict(color=PRIMARIO, width=1.6), fillcolor=_rgba(PRIMARIO, 0.10),
+            text=[_corto(o["nombre"], 50) for o in os],
+            hovertemplate="<b>%{text}</b><br>Atraso: %{y:.1f} pp<extra></extra>",
+        ))
+    fig.add_hline(y=UMBRAL_ATRASO, line=dict(color=DORADO, width=1.5, dash="dot"),
+                  annotation_text=f"Umbral de retraso ({UMBRAL_ATRASO} pp)", annotation_position="top right",
+                  annotation_font=dict(size=10.5, color="#8a7440"))
+    _layout(
+        fig,
+        height=360,
+        margin=dict(l=8, r=16, t=12, b=8),
+        yaxis=dict(ticksuffix=" pp", gridcolor=GRILLA, zeroline=True, zerolinecolor="#d9cfc3",
+                   tickfont=dict(size=10), title=dict(text="Atraso (programado − ejecutado)", font=dict(size=11))),
+        xaxis=dict(tickfont=dict(size=11.5, color=TEXTO)),
+    )
+    peor = orden[0]
+    insight = f"{peor} tiene la mediana de atraso más alta ({_num_es(stats[peor][1], 1)} pp)"
+    if atipicas:
+        g, o = max(atipicas, key=lambda t: t[1]["atraso"])
+        insight += (f"; hay {_plural(len(atipicas), 'obra atípica', 'obras atípicas')} por encima de su caja, "
+                    f"la mayor en {g}: {_corto(o['nombre'], 70)} ({_num_es(o['atraso'], 1)} pp).")
+    else:
+        insight += "; ninguna etapa tiene obras atípicas por encima de su caja."
+    return _a_json(fig), insight
+
+
+def _kde(vals, xs):
+    """Densidad con núcleo gaussiano (regla de Silverman, ancho mínimo 2,5 pp)."""
+    n = len(vals)
+    sd = stdev(vals) if n > 1 else 1.0
+    q1, _, q3 = _cuartiles(sorted(vals))
+    escala = min(sd, (q3 - q1) / 1.34) if q3 > q1 else sd
+    bw = max(0.9 * escala * n ** -0.2, 2.5)
+    k = 1 / (n * bw * math.sqrt(2 * math.pi))
+    return [k * sum(math.exp(-0.5 * ((x - v) / bw) ** 2) for v in vals) for x in xs]
+
+
+def _grafico_atraso_tipo(obras):
+    """Curvas de densidad del atraso por tipo de contrato (solo tipos con 4 obras o más)."""
+    grupos = defaultdict(list)
+    for o in obras:
+        if o["atraso"] is not None and o["tipo"] != SIN_DATO:
+            grupos[o["tipo"]].append(o["atraso"])
+    tipos = [t for t, v in grupos.items() if len(v) >= MIN_OBRAS_DENSIDAD]
+    fuera = sum(len(v) for t, v in grupos.items() if t not in tipos)
+    if not tipos:
+        return None, f"Ningún tipo de contrato tiene {MIN_OBRAS_DENSIDAD} obras o más con atraso para estos filtros.", 0
+    medianas = {t: median(grupos[t]) for t in tipos}
+    tipos.sort(key=lambda t: medianas[t])  # el de más atraso queda al final (y a la derecha)
+    todos = sorted(v for t in tipos for v in grupos[t])
+    x0, x1 = min(todos) - 6, max(todos) + 6
+    # Unas pocas obras con atraso muy alto aplastan las curvas: el eje se corta en el
+    # percentil 90 (más un margen) y se avisa cuántas quedan a la derecha
+    p90 = quantiles(todos, n=10, method="inclusive")[-1] if len(todos) > 1 else todos[0]
+    x_vista = max(30, p90 + 12)
+    fuera_vista = sum(v > x_vista for v in todos)
+    xs = [x0 + (x1 - x0) * i / 199 for i in range(200)]
+
+    fig = go.Figure()
+    curvas = {t: _kde(grupos[t], xs) for t in tipos}
+    alto = max(max(c) for c in curvas.values())
+    for i, t in enumerate(tipos):
+        color = COLORES_TIPO[i % len(COLORES_TIPO)]
+        fig.add_trace(go.Scatter(
+            x=xs, y=curvas[t], mode="lines", name=f"{t} ({len(grupos[t])})",
+            line=dict(color=color, width=2.2, shape="spline"), fill="tozeroy", fillcolor=_rgba(color, 0.13),
+            hovertemplate=f"<b>{t}</b><br>Atraso: %{{x:.1f}} pp<extra></extra>",
+        ))
+        m = medianas[t]
+        ym = _kde(grupos[t], [m])[0]
+        fig.add_trace(go.Scatter(  # mediana: raya vertical bajo la curva
+            x=[m, m], y=[0, ym], mode="lines", line=dict(color=color, width=1.5, dash="dot"),
+            hoverinfo="skip", showlegend=False,
+        ))
+        fig.add_trace(go.Scatter(  # obras reales debajo del eje (alfombra)
+            x=grupos[t], y=[-alto * (0.07 + 0.07 * i)] * len(grupos[t]), mode="markers", showlegend=False,
+            marker=dict(symbol="line-ns-open", color=color, size=9, line=dict(width=1.6)),
+            hovertemplate=f"{t}<br>Atraso: %{{x:.1f}} pp<extra></extra>",
+        ))
+    _layout(
+        fig,
+        height=360,
+        showlegend=True,
+        legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0, font=dict(size=10.5, color=TEXTO)),
+        margin=dict(l=8, r=16, t=92, b=8),
+        hovermode="closest",
+        annotations=[dict(x=1, y=1, xref="paper", yref="paper", xanchor="right", yanchor="top", showarrow=False,
+                          text=f"→ {_plural(fuera_vista, 'obra', 'obras')} con más de {_num_es(x_vista)} pp",
+                          font=dict(size=10.5, color=TEXTO_2))] if fuera_vista else [],
+        xaxis=dict(ticksuffix=" pp", gridcolor=GRILLA, zeroline=True, zerolinecolor="#d9cfc3",
+                   range=[min(x0, -6), x_vista],
+                   tickfont=dict(size=10), title=dict(text="Atraso (programado − ejecutado)", font=dict(size=11))),
+        yaxis=dict(showticklabels=False, gridcolor=GRILLA, zeroline=False,
+                   range=[-alto * (0.1 + 0.07 * len(tipos)), alto * 1.12],
+                   title=dict(text="Concentración de obras", font=dict(size=11))),
+    )
+    mas, menos = tipos[-1], tipos[0]
+    if len(tipos) == 1:
+        insight = f"{mas}: la mitad de sus obras tiene un atraso de {_num_es(medianas[mas], 1)} pp o más."
+    else:
+        insight = (f"{mas} tiene la curva más a la derecha (mediana de {_num_es(medianas[mas], 1)} pp de atraso); "
+                   f"{menos}, la más a la izquierda ({_num_es(medianas[menos], 1)} pp).")
+    return _a_json(fig), insight, fuera
+
+
+def _grafico_problemas_localidad(obras):
+    """Barras horizontales apiladas: obras retrasadas y suspendidas por localidad."""
+    tot = Counter(o["localidad"] for o in obras if o["localidad_codigo"])
+    grupos = defaultdict(Counter)
+    for o in obras:
+        if o["localidad_codigo"] and o["estado"] in PROBLEMAS:
+            grupos[o["localidad"]][o["estado"]] += 1
+    if not grupos:
+        return None, "Ninguna obra está retrasada ni suspendida con estos filtros."
+    locs = sorted(grupos, key=lambda l: (-sum(grupos[l].values()), -grupos[l]["Retrasada"], l))[::-1]
+    totales = [sum(grupos[l].values()) for l in locs]
+    fig = go.Figure()
+    for estado in PROBLEMAS:
+        fig.add_trace(go.Bar(
+            y=locs, x=[grupos[l][estado] for l in locs], name=PLURAL_ESTADO[estado], orientation="h", width=0.62,
+            marker=dict(color=COLOR_ESTADO[estado], line=dict(color="#fffdf9", width=2)),
+            customdata=[tot[l] for l in locs],
+            hovertemplate=f"<b>%{{y}}</b><br>{PLURAL_ESTADO[estado]}: %{{x}} de %{{customdata}} obras<extra></extra>",
+        ))
+    fig.add_trace(go.Scatter(
+        y=locs, x=totales, mode="text", text=[str(t) for t in totales], textposition="middle right",
+        textfont=dict(color=TEXTO, size=11), hoverinfo="skip", cliponaxis=False, showlegend=False,
+    ))
+    _layout(
+        fig,
+        height=max(220, 28 * len(locs) + 70),
+        barmode="stack",
+        showlegend=True,
+        legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0, font=dict(size=11, color=TEXTO),
+                    traceorder="normal"),
+        margin=dict(l=8, r=30, t=32, b=8),
+        xaxis=dict(gridcolor=GRILLA, zeroline=False, tickfont=dict(size=10), dtick=1 if max(totales) <= 10 else None,
+                   title=dict(text="Obras", font=dict(size=11))),
+        yaxis=dict(tickfont=dict(size=12, color=TEXTO), automargin=True),
+    )
+    top = locs[-1]
+    g = grupos[top]
+    partes = [_plural(g[e], uno, varios) for e, uno, varios in
+              (("Retrasada", "retrasada", "retrasadas"), ("Suspendida", "suspendida", "suspendidas")) if g[e]]
+    insight = (f"{top} concentra {_plural(sum(g.values()), 'obra con problemas', 'obras con problemas')} "
+               f"({' y '.join(partes)}): el {_pct(100 * sum(g.values()) / tot[top])} de sus obras.")
+    return _a_json(fig), insight
+
+
+# ----------------------------- Multivariado --------------------------------
+def _indicadores_localidad(obras):
+    """Seis indicadores por localidad para las vistas multivariadas."""
+    grupos = defaultdict(list)
+    for o in obras:
+        if o["localidad_codigo"]:
+            grupos[o["localidad"]].append(o)
+    filas = []
+    for loc, os in grupos.items():
+        valor, pagos = {}, {}
+        for o in os:
+            k = o["contrato"] or f"obra-{o['id']}"
+            if o["valor"] and o["valor"] > 0:
+                valor[k] = max(valor.get(k, 0), o["valor"])
+                if o["pagado"] is not None:
+                    pagos[k] = (o["pagado"], o["valor"])
+        n_prob = sum(o["estado"] in PROBLEMAS for o in os)
+        filas.append({
+            "localidad": loc,
+            "n": len(os),
+            "avance": _prom(o["avance"] for o in os),
+            "atraso": _prom(o["atraso"] for o in os),
+            "valor": sum(valor.values()),
+            "pct_pagado": 100 * sum(p for p, _ in pagos.values()) / sum(v for _, v in pagos.values()) if pagos else None,
+            "predios": sum(o["predios_pendientes"] or 0 for o in os),
+            "problemas": n_prob,
+            "pct_problemas": 100 * n_prob / len(os),
+        })
+    return filas
+
+
+def _grafico_burbujas_localidad(ind):
+    """Burbujas: avance (x), atraso (y), valor contratado (tamaño) y % de obras con problemas (color)."""
+    datos = [d for d in ind if d["avance"] is not None and d["atraso"] is not None]
+    if len(datos) < 2:
+        return None, "Se necesitan al menos dos localidades con avance para comparar."
+    max_valor = max(d["valor"] for d in datos) or 1
+    x_med = mean(d["avance"] for d in datos)
+    y_med = mean(d["atraso"] for d in datos)
+    criticas = [d for d in datos if d["avance"] < x_med and d["atraso"] > y_med]
+    # Nombre visible solo en las que más pesan; el resto se ve al pasar el cursor
+    destacadas = {d["localidad"] for d in criticas} | {
+        d["localidad"] for d in sorted(datos, key=lambda d: d["valor"], reverse=True)[:4]}
+
+    fig = go.Figure()
+    fig.add_shape(type="line", x0=x_med, x1=x_med, y0=0, y1=1, yref="paper",
+                  line=dict(color="#cdbfae", width=1.2, dash="dash"), layer="below")
+    fig.add_shape(type="line", y0=y_med, y1=y_med, x0=0, x1=1, xref="paper",
+                  line=dict(color="#cdbfae", width=1.2, dash="dash"), layer="below")
+    fig.add_trace(go.Scatter(
+        x=[d["avance"] for d in datos], y=[d["atraso"] for d in datos], mode="markers+text",
+        text=[d["localidad"] if d["localidad"] in destacadas else "" for d in datos],
+        textposition="top center", textfont=dict(size=10.5, color=TEXTO),
+        marker=dict(
+            size=[max(d["valor"], 0) for d in datos], sizemode="area", sizeref=2 * max_valor / 62 ** 2, sizemin=6,
+            color=[d["pct_problemas"] for d in datos], colorscale=RAMPA_VINO, cmin=0, cmax=100,
+            line=dict(color=_rgba("#5e1d19", 0.45), width=1.2), opacity=0.92,
+            colorbar=dict(title=dict(text="% obras con<br>problemas", font=dict(size=10.5)), ticksuffix=" %",
+                          thickness=10, len=0.75, tickfont=dict(size=10), outlinewidth=0),
+        ),
+        customdata=[[d["localidad"], _pesos_cortos(d["valor"]), d["pct_problemas"], d["n"]] for d in datos],
+        hovertemplate="<b>%{customdata[0]}</b><br>Avance: %{x:.1f} %<br>Atraso: %{y:.1f} pp"
+                      "<br>Valor contratado: %{customdata[1]}<br>Obras con problemas: %{customdata[2]:.0f} %"
+                      " de %{customdata[3]}<extra></extra>",
+        showlegend=False,
+    ))
+    _layout(
+        fig,
+        height=440,
+        margin=dict(l=8, r=8, t=16, b=8),
+        hovermode="closest",
+        annotations=[
+            dict(x=0.01, y=0.99, xref="paper", yref="paper", xanchor="left", yanchor="top", showarrow=False,
+                 text="<b>Poco avance y mucho atraso</b>", font=dict(size=11, color=PRIMARIO)),
+            dict(x=0.99, y=0.01, xref="paper", yref="paper", xanchor="right", yanchor="bottom", showarrow=False,
+                 text="Mucho avance y poco atraso", font=dict(size=11, color=TEXTO_2)),
+        ],
+        xaxis=dict(ticksuffix=" %", gridcolor=GRILLA, zeroline=False, tickfont=dict(size=10),
+                   title=dict(text="Avance físico promedio", font=dict(size=11))),
+        yaxis=dict(ticksuffix=" pp", gridcolor=GRILLA, zeroline=True, zerolinecolor="#d9cfc3", tickfont=dict(size=10),
+                   title=dict(text="Atraso promedio", font=dict(size=11))),
+    )
+    if criticas:
+        d = max(criticas, key=lambda d: d["valor"])
+        cual = f"Es {d['localidad']}" if len(criticas) == 1 else f"Entre ellas, {d['localidad']} pesa más"
+        insight = (f"{_plural(len(criticas), 'localidad combina', 'localidades combinan')} poco avance y mucho "
+                   f"atraso (por debajo y por encima del promedio). {cual}: "
+                   f"{_pesos_cortos(d['valor'])} contratados, {_pct(d['avance'])} de avance, "
+                   f"{_num_es(d['atraso'], 1)} pp de atraso y el {_pct(d['pct_problemas'])} de sus obras con problemas.")
+    else:
+        insight = "Ninguna localidad está a la vez por debajo del avance promedio y por encima del atraso promedio."
+    return _a_json(fig), insight
+
+
+INDICADORES_PERFIL = [
+    ("avance", "Avance físico", lambda v: _pct(v)),
+    ("atraso", "Atraso", lambda v: f"{_num_es(v, 1)} pp"),
+    ("pct_pagado", "% pagado", lambda v: _pct(v)),
+    ("valor", "Valor contratado", _pesos_cortos),
+    ("predios", "Predios pendientes", lambda v: _num_es(v)),
+    ("pct_problemas", "Obras con problemas", lambda v: _pct(v)),
+]
+
+
+def _grafico_perfil_localidad(ind):
+    """Mapa de calor de perfil: localidad × indicador. El color es la posición relativa de la
+    localidad dentro de cada columna (0 = la más baja, 1 = la más alta); el texto, el valor real."""
+    if not ind:
+        return None, "No hay localidades para estos filtros."
+    filas = sorted(ind, key=lambda d: (d["pct_problemas"], d["atraso"] or 0), reverse=True)[::-1]
+    n = len(filas)
+    z, texto, hover = [], [], []
+    for d in filas:
+        fz, ft, fh = [], [], []
+        for clave, nombre, fmt in INDICADORES_PERFIL:
+            v = d[clave]
+            col = [x[clave] for x in filas if x[clave] is not None]
+            if v is None:
+                fz.append(None)
+                ft.append("")
+                fh.append(f"{nombre}: sin dato")
+                continue
+            menores = sum(x < v for x in col)
+            iguales = sum(x == v for x in col) - 1
+            pos = 0.5 if len(col) == 1 else (menores + iguales / 2) / (len(col) - 1)
+            fz.append(pos)
+            ft.append(fmt(v))
+            fh.append(f"{nombre}: {fmt(v)}<br>Mayor que {menores} de {len(col) - 1} localidades")
+        z.append(fz)
+        texto.append(ft)
+        hover.append(fh)
+    columnas = [nombre for _, nombre, _ in INDICADORES_PERFIL]
+    fig = go.Figure()
+    if any(v is None for fila in z for v in fila):
+        fig.add_trace(go.Heatmap(  # capa gris solo donde no hay dato
+            z=[[1 if v is None else None for v in fila] for fila in z], x=columnas,
+            y=[d["localidad"] for d in filas], colorscale=[[0, "#e9e2d8"], [1, "#e9e2d8"]], showscale=False,
+            xgap=3, ygap=3, text=[["sin dato" if v is None else "" for v in fila] for fila in z],
+            texttemplate="%{text}", textfont=dict(size=10.5, color=TEXTO_2), hoverinfo="skip",
+        ))
+    fig.add_trace(go.Heatmap(
+        z=z, x=columnas, y=[d["localidad"] for d in filas], text=texto, customdata=hover,
+        colorscale=RAMPA_VINO, zmin=0, zmax=1, xgap=3, ygap=3,
+        hovertemplate="<b>%{y}</b><br>%{customdata}<extra></extra>",
+        colorbar=dict(tickvals=[0, 1], ticktext=["Más baja", "Más alta"], thickness=10, len=0.6,
+                      tickfont=dict(size=10), outlinewidth=0),
+    ))
+    # El valor de cada celda va como anotación para elegir el color del texto según el fondo
+    # (Plotly elige gris en los tonos medios y se lee mal): blanco sobre celdas oscuras.
+    anotaciones = [
+        dict(x=columnas[j], y=d["localidad"], text=texto[i][j], showarrow=False,
+             font=dict(size=11, color="#fffdf9" if z[i][j] >= 0.55 else TEXTO))
+        for i, d in enumerate(filas) for j in range(len(columnas)) if z[i][j] is not None
+    ]
+    _layout(
+        fig,
+        height=max(260, 30 * n + 70),
+        margin=dict(l=8, r=8, t=8, b=8),
+        annotations=anotaciones,
+        xaxis=dict(side="top", tickfont=dict(size=11.5, color=TEXTO), showgrid=False),
+        yaxis=dict(tickfont=dict(size=11.5, color=TEXTO), showgrid=False, automargin=True),
+    )
+    # Localidad más veces en el tercio alto de los indicadores "preocupantes"
+    preocupantes = ["atraso", "predios", "pct_problemas"]
+    tercio = max(1, round(n / 3))
+    veces = Counter()
+    for clave in preocupantes:
+        for d in sorted([d for d in filas if d[clave] is not None], key=lambda d: d[clave], reverse=True)[:tercio]:
+            veces[d["localidad"]] += 1
+    if veces and n >= 3:
+        loc, k = veces.most_common(1)[0]
+        insight = (f"{loc} está en el tercio más alto en {k} de los 3 indicadores preocupantes "
+                   f"(atraso, predios pendientes y obras con problemas).")
+    else:
+        insight = "Con tan pocas localidades, la posición relativa dice poco: compare los valores de cada celda."
+    return _a_json(fig), insight
+
+
 def _modelo_activo():
     """Modelo de riesgo seleccionado en la versión activa (None si no se ha entrenado
     o si la base aún no tiene las tablas del modelo)."""
@@ -506,6 +1062,14 @@ def dashboard(
     fig_loc, insight_loc, n_loc = _grafico_por_localidad(obras, resumen["avance"])
     fig_estados, leyenda_estados, insight_estados = _grafico_estados(resumen)
     fig_etapas, insight_etapas = _grafico_etapas(obras)
+    fig_disp, insight_disp = _grafico_atraso_dispersion(obras)
+    fig_pagado, insight_pagado, n_contratos_pagado = _grafico_pagado_avance(obras)
+    fig_caja, insight_caja = _grafico_atraso_etapa(obras)
+    fig_dens, insight_dens, n_fuera_dens = _grafico_atraso_tipo(obras)
+    fig_prob, insight_prob = _grafico_problemas_localidad(obras)
+    indicadores_loc = _indicadores_localidad(obras)
+    fig_burb, insight_burb = _grafico_burbujas_localidad(indicadores_loc)
+    fig_perfil, insight_perfil = _grafico_perfil_localidad(indicadores_loc)
     modelo = _modelo_activo()
     fig_riesgo, fig_riesgo_todas, n_loc_riesgo, insight_riesgo = _grafico_riesgo_localidad(obras, modelo)
     por_nivel = Counter(o["riesgo"] for o in obras)
@@ -520,6 +1084,16 @@ def dashboard(
         "avance_localidad": {"figura": fig_loc, "n_localidades": n_loc, "insight": insight_loc},
         "estados": {"figura": fig_estados, "leyenda": leyenda_estados, "insight": insight_estados},
         "etapas": {"figura": fig_etapas, "total": resumen["total"], "insight": insight_etapas},
+        # Bivariados
+        "atraso_dispersion": {"figura": fig_disp, "insight": insight_disp},
+        "pagado_avance": {"figura": fig_pagado, "insight": insight_pagado, "n_contratos": n_contratos_pagado},
+        "atraso_etapa": {"figura": fig_caja, "insight": insight_caja},
+        "atraso_tipo": {"figura": fig_dens, "insight": insight_dens, "n_fuera": n_fuera_dens,
+                        "min_obras": MIN_OBRAS_DENSIDAD},
+        "problemas_localidad": {"figura": fig_prob, "insight": insight_prob},
+        # Multivariados
+        "burbujas_localidad": {"figura": fig_burb, "insight": insight_burb},
+        "perfil_localidad": {"figura": fig_perfil, "insight": insight_perfil, "n_localidades": len(indicadores_loc)},
         "riesgo_localidad": {
             "figura": fig_riesgo,                 # las LOCALIDADES_VISIBLES con más riesgo
             "figura_todas": fig_riesgo_todas,     # todas las localidades ("Ver todas")

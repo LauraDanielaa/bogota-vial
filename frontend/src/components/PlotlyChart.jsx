@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 // plotly.js se carga solo cuando se usa (vista Dashboard), así el mapa abre rápido.
 let plotlyPromesa = null;
 const cargarPlotly = () =>
-  (plotlyPromesa ??= import("plotly.js-basic-dist-min").then((m) => m.default ?? m));
+  (plotlyPromesa ??= import("plotly.js-cartesian-dist-min").then((m) => m.default ?? m));
 
 const CONFIG = { displayModeBar: false, responsive: true, locale: "es" };
 

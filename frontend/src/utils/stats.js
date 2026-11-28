@@ -59,7 +59,7 @@ export const ESTADOS_SEGUIMIENTO = ["En ejecución", "Retrasada", "Suspendida", 
 export const COLOR_ESTADO = {
   "En ejecución": "#9A3B33",
   Retrasada: "#C98B2E",
-  Suspendida: "#D2665A",
+  Suspendida: "#4F6D8F",
   Finalizada: "#B9A26A",
 };
 

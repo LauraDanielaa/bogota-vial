@@ -128,7 +128,7 @@ def _figura_dispersion(puntos):
         sel = [p for p in puntos if p["atipico"] == atipico and p["con_obra"] == con_obra]
         if not sel:
             continue
-        fig.add_trace(go.Scatter(  # Scatter y no Scattergl: el frontend usa plotly.js-basic
+        fig.add_trace(go.Scatter(  # Scatter y no Scattergl: el frontend usa plotly.js-cartesian (sin WebGL)
             x=[p["plazo_dias"] for p in sel], y=[p["valor"] for p in sel], mode="markers", name=nombre,
             marker=marcador,
             customdata=[[p["referencia"] or "Sin referencia", p["tipo"] or "Sin dato", p["modalidad"] or "Sin dato"]
