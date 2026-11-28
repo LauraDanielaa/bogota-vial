@@ -507,22 +507,29 @@ def _grafico_atraso_dispersion(obras):
     return _a_json(fig), insight
 
 
-# Tramos de la diferencia "% pagado - avance físico" (pp), de pago adelantado a obra adelantada.
-# Paleta divergente: vino (se pagó por delante de la obra) · gris neutro (al ritmo) · dorado
-# (la obra va por delante de lo pagado, que es lo habitual en contratos que pagan contra avance).
-# Vecinos validados con la skill dataviz (ΔE >= 15 entre tramos contiguos).
+# Zonas de la diferencia "% pagado - avance físico" (pp), de obra adelantada a pago adelantado.
+# Los límites son pares para que coincidan con los bordes de las barras del histograma (2 pp).
+# Paleta divergente: dorado (la obra va por delante de lo pagado) · gris neutro (al ritmo) ·
+# vino (se pagó por delante de la obra). Vecinos validados con la skill dataviz (ΔE >= 15).
+ANCHO_BARRA_PAGO = 2      # pp por barra
+TOPE_PAGO = 30            # más allá de ±30 pp se agrupa en una barra de extremo
 TRAMOS_PAGO = [
-    ("pago_mucho", "Pagado 10 pp o más<br>por encima de lo construido", lambda b: b >= UMBRAL_ATRASO, "#7a2a24"),
-    ("pago_poco", "Pagado entre 2 y 10 pp<br>por encima", lambda b: 2 <= b < UMBRAL_ATRASO, "#cf6a52"),
-    ("ritmo", "Al ritmo de la obra<br>(diferencia menor a 2 pp)", lambda b: -2 < b < 2, "#d9d3cc"),
-    ("obra_poco", "Obra entre 2 y 10 pp<br>por delante del pago", lambda b: -UMBRAL_ATRASO < b <= -2, "#d9a73a"),
-    ("obra_mucho", "Obra 10 pp o más<br>por delante del pago", lambda b: b <= -UMBRAL_ATRASO, "#80621a"),
+    ("obra_mucho", "Obra más de 10 pp por delante", lambda b: b < -UMBRAL_ATRASO, "#80621a"),
+    ("obra_poco", "Obra 2 a 10 pp por delante", lambda b: -UMBRAL_ATRASO <= b < -2, "#d9a73a"),
+    ("ritmo", "Al ritmo (±2 pp)", lambda b: -2 <= b < 2, "#d9d3cc"),
+    ("pago_poco", "Pagado 2 a 10 pp por encima", lambda b: 2 <= b < UMBRAL_ATRASO, "#cf6a52"),
+    ("pago_mucho", "Pagado 10 pp o más por encima", lambda b: b >= UMBRAL_ATRASO, "#7a2a24"),
 ]
 
 
+def _tramo_pago(b):
+    return next(t for t in TRAMOS_PAGO if t[2](b))
+
+
 def _grafico_pagado_avance(obras):
-    """Barras divergentes: cuántos contratos pagan por delante, al ritmo o por detrás de la obra.
-    La diferencia es % del contrato pagado - avance físico (promedio de sus obras), en pp."""
+    """Histograma de la diferencia entre el % del contrato pagado y el avance físico (promedio de
+    sus obras), por contrato, en barras de 2 pp coloreadas por zona y con la línea en cero.
+    Devuelve (figura, insight, n de contratos, zonas para la leyenda)."""
     contratos = {}
     for o in obras:
         if o["pagado"] is None or not o["valor"] or o["valor"] <= 0 or o["avance"] is None:
@@ -532,46 +539,89 @@ def _grafico_pagado_avance(obras):
                                      "pct_pagado": 100 * o["pagado"] / o["valor"]})
         c["avances"].append(o["avance"])
     if not contratos:
-        return None, "No hay contratos con valor, pagos y avance para estos filtros.", 0
+        return None, "No hay contratos con valor, pagos y avance para estos filtros.", 0, []
     filas = []
     for c in contratos.values():
         av = mean(c["avances"])
-        filas.append({"nombre": c["nombre"], "avance": av, "pagado": c["pct_pagado"], "brecha": c["pct_pagado"] - av})
+        b = round(c["pct_pagado"] - av, 6)  # evita que -0,0000001 caiga en la barra de -2 a 0
+        filas.append({"nombre": c["nombre"], "avance": av, "pagado": c["pct_pagado"], "brecha": b})
     total = len(filas)
 
-    tramos = []
-    for clave, etiqueta, regla, color in TRAMOS_PAGO:
-        sel = sorted((f for f in filas if regla(f["brecha"])), key=lambda f: -abs(f["brecha"]))
-        ejemplos = "<br>".join(f"· {_corto(f['nombre'], 40)} ({f['brecha']:+.0f} pp)".replace("-", "−")
-                               for f in sel[:4])
-        if len(sel) > 4:
-            ejemplos += f"<br>· y {len(sel) - 4} más"
-        tramos.append((clave, etiqueta, color, len(sel), ejemplos or "Ningún contrato"))
-    tramos = tramos[::-1]  # Plotly dibuja de abajo hacia arriba: el pago adelantado queda arriba
+    # Barras: borde inferior de cada una (múltiplo de 2); los extremos se agrupan
+    def borde(b):
+        if b < -TOPE_PAGO:
+            return -TOPE_PAGO - ANCHO_BARRA_PAGO
+        if b >= TOPE_PAGO:
+            return TOPE_PAGO
+        return math.floor(b / ANCHO_BARRA_PAGO) * ANCHO_BARRA_PAGO
 
+    barras = defaultdict(list)
+    for f in filas:
+        barras[borde(f["brecha"])].append(f)
+    lo, hi = min(barras), max(barras)
+    bordes = list(range(lo, hi + ANCHO_BARRA_PAGO, ANCHO_BARRA_PAGO))
+
+    def rango(x0):
+        if x0 < -TOPE_PAGO:
+            return f"Más de {TOPE_PAGO} pp por debajo"
+        if x0 >= TOPE_PAGO:
+            return f"{TOPE_PAGO} pp o más por encima"
+        return f"De {x0:+d} a {x0 + ANCHO_BARRA_PAGO:+d} pp".replace("-", "−")
+
+    hover = []
+    for x0 in bordes:
+        sel = sorted(barras.get(x0, []), key=lambda f: -abs(f["brecha"]))
+        nombres = "<br>".join(f"· {_corto(f['nombre'], 40)}" for f in sel[:3])
+        if len(sel) > 3:
+            nombres += f"<br>· y {len(sel) - 3} más"
+        hover.append(f"<b>{rango(x0)}</b><br>{_plural(len(sel), 'contrato', 'contratos')}"
+                     + (f"<br>{nombres}" if nombres else ""))
     fig = go.Figure(go.Bar(
-        y=[t[1] for t in tramos], x=[t[3] for t in tramos], orientation="h", width=0.66,
-        marker=dict(color=[t[2] for t in tramos], line=dict(color="#fffdf9", width=1)),
-        text=[f"<b>{t[3]}</b>  {_pct(100 * t[3] / total)}" for t in tramos], textposition="outside",
-        cliponaxis=False, textfont=dict(size=11, color=TEXTO),
-        customdata=[t[4] for t in tramos],
-        hovertemplate="<b>%{x} contratos</b><br>%{customdata}<extra></extra>",
+        x=[x0 + ANCHO_BARRA_PAGO / 2 for x0 in bordes], y=[len(barras.get(x0, [])) for x0 in bordes],
+        width=ANCHO_BARRA_PAGO * 0.9,
+        marker=dict(color=[_tramo_pago(x0)[3] for x0 in bordes], line=dict(width=0)),
+        customdata=hover, hovertemplate="%{customdata}<extra></extra>",
     ))
-    maximo = max(t[3] for t in tramos)
+    maximo = max(len(v) for v in barras.values())
+    fig.add_shape(type="line", x0=0, x1=0, y0=0, y1=1, yref="paper", line=dict(color=TEXTO_2, width=1.5))
+    # Marcas del eje en los bordes de las barras (cada 4 o 10 pp según el ancho), sin pisar las
+    # barras de los extremos agrupados
+    paso = 10 if hi - lo > 36 else 4
+    ticks = [x for x in range(-TOPE_PAGO, TOPE_PAGO + 1, paso)
+             if lo <= x <= hi + ANCHO_BARRA_PAGO and (lo >= -TOPE_PAGO or x > -TOPE_PAGO)
+             and (hi < TOPE_PAGO or x < TOPE_PAGO)]
+    textos = [f"{x:d}".replace("-", "−") for x in ticks]
+    if lo < -TOPE_PAGO:
+        ticks.insert(0, lo + ANCHO_BARRA_PAGO / 2)
+        textos.insert(0, f"<−{TOPE_PAGO}")
+    if hi >= TOPE_PAGO:
+        ticks.append(hi + ANCHO_BARRA_PAGO / 2)
+        textos.append(f"≥{TOPE_PAGO}")
     _layout(
         fig,
         height=300,
-        margin=dict(l=8, r=8, t=8, b=8),
-        bargap=0.25,
-        xaxis=dict(range=[0, maximo * 1.45 + 1], visible=False),
-        yaxis=dict(tickfont=dict(size=10.5, color=TEXTO), automargin=True),
-        # Línea que separa "se pagó de más" (arriba) de "la obra va adelante" (abajo)
-        shapes=[dict(type="line", xref="paper", x0=0, x1=1, y0=2.5, y1=2.5, line=dict(color=GRILLA, width=1)),
-                dict(type="line", xref="paper", x0=0, x1=1, y0=1.5, y1=1.5, line=dict(color=GRILLA, width=1))],
+        margin=dict(l=8, r=8, t=30, b=8),
+        bargap=0,
+        annotations=[
+            dict(x=0, y=1, xref="paper", yref="paper", yanchor="bottom", xanchor="left", yshift=6, showarrow=False,
+                 text="← Obra por delante del pago", font=dict(size=10, color=TEXTO_2)),
+            dict(x=1, y=1, xref="paper", yref="paper", yanchor="bottom", xanchor="right", yshift=6, showarrow=False,
+                 text="Pagado de más →", font=dict(size=10, color=TEXTO_2)),
+        ],
+        xaxis=dict(range=[lo - 0.4, hi + ANCHO_BARRA_PAGO + 0.4], tickvals=ticks, ticktext=textos,
+                   showgrid=False, zeroline=False, tickfont=dict(size=10), tickangle=0,
+                   title=dict(text="% pagado − avance físico (pp)", font=dict(size=11))),
+        yaxis=dict(gridcolor=GRILLA, zeroline=False, tickfont=dict(size=10), dtick=2 if maximo <= 10 else None,
+                   range=[0, maximo * 1.12], title=dict(text="Contratos", font=dict(size=11))),
     )
+    zonas = []
+    for clave, etiqueta, regla, color in TRAMOS_PAGO:
+        n = sum(1 for f in filas if regla(f["brecha"]))
+        zonas.append({"clave": clave, "etiqueta": etiqueta, "color": color, "n": n, "pct": 100 * n / total})
+
     n_mas = sum(f["brecha"] >= 2 for f in filas)
     n_alerta = sum(f["brecha"] >= UMBRAL_ATRASO for f in filas)
-    n_obra = sum(f["brecha"] <= -2 for f in filas)
+    n_obra = sum(f["brecha"] < -2 for f in filas)
     if n_alerta:
         top = max(filas, key=lambda f: f["brecha"])
         insight = (f"En {_plural(n_mas, 'contrato', 'contratos')} de {total} se ha pagado más de lo construido; "
@@ -585,7 +635,7 @@ def _grafico_pagado_avance(obras):
     else:
         insight = (f"En ninguno de los {total} contratos lo pagado supera lo construido"
                    + (f"; en {n_obra} la obra va por delante del pago." if n_obra else "."))
-    return _a_json(fig), insight, total
+    return _a_json(fig), insight, total, zonas
 
 
 def _grafico_atraso_etapa(obras):
@@ -1060,7 +1110,7 @@ def dashboard(
     fig_estados, leyenda_estados, insight_estados = _grafico_estados(resumen)
     fig_etapas, insight_etapas = _grafico_etapas(obras)
     fig_disp, insight_disp = _grafico_atraso_dispersion(obras)
-    fig_pagado, insight_pagado, n_contratos_pagado = _grafico_pagado_avance(obras)
+    fig_pagado, insight_pagado, n_contratos_pagado, zonas_pagado = _grafico_pagado_avance(obras)
     fig_caja, insight_caja = _grafico_atraso_etapa(obras)
     fig_dens, insight_dens, n_fuera_dens = _grafico_atraso_tipo(obras)
     fig_prob, insight_prob = _grafico_problemas_localidad(obras)
@@ -1083,7 +1133,8 @@ def dashboard(
         "etapas": {"figura": fig_etapas, "total": resumen["total"], "insight": insight_etapas},
         # Bivariados
         "atraso_dispersion": {"figura": fig_disp, "insight": insight_disp},
-        "pagado_avance": {"figura": fig_pagado, "insight": insight_pagado, "n_contratos": n_contratos_pagado},
+        "pagado_avance": {"figura": fig_pagado, "insight": insight_pagado, "n_contratos": n_contratos_pagado,
+                          "zonas": zonas_pagado},
         "atraso_etapa": {"figura": fig_caja, "insight": insight_caja},
         "atraso_tipo": {"figura": fig_dens, "insight": insight_dens, "n_fuera": n_fuera_dens,
                         "min_obras": MIN_OBRAS_DENSIDAD},

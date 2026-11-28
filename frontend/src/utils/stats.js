@@ -20,16 +20,17 @@ export function colorAvance(avance) {
 }
 
 // Riesgo de atraso (modelo de prórroga, ml/riesgo_prorroga). Niveles en orden de prioridad.
-// Paleta de un solo tono que se distingue por luminosidad (Alto oscuro -> Bajo claro), sin rojo
-// frente a verde; "Prorrogada" usa otro tono y los niveles sin probabilidad van en grises.
-// El nombre del nivel se muestra siempre junto al color (leyenda, tooltip, etiquetas).
+// Misma paleta vino/coral de la pestaña Estimaciones del dashboard (COLOR_ML en DashboardPage.jsx
+// y COLOR_RIESGO en backend/app/routers/dashboard.py): Alto, Medio y Bajo se distinguen por
+// luminosidad (vino oscuro -> rosado); "Prorrogada", que es un hecho, usa el coral, y los niveles
+// sin probabilidad van en grises. El nombre del nivel se muestra siempre junto al color.
 export const NIVELES_RIESGO = ["Alto", "Medio", "Bajo", "Prorrogada", "No aplica", "Sin dato", "Sin calcular"];
 
 export const COLOR_RIESGO = {
-  Alto: "#262a66",
-  Medio: "#5b6cc0",
-  Bajo: "#94a6f7",
-  Prorrogada: "#c98b2e",
+  Alto: "#5A1634",
+  Medio: "#A32A55",
+  Bajo: "#EDB0C2",
+  Prorrogada: "#FF7A59",
   "No aplica": "#d9d1c6",
   "Sin dato": "#9a8f85",
   "Sin calcular": "#bdb3a8",

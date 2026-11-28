@@ -82,6 +82,38 @@ function LeyendaAtipico({ n }) {
   );
 }
 
+/** Cuadro pequeño bajo el mapa: índice de error de los dos modelos de aprendizaje. */
+function ErrorModelos({ calidad }) {
+  const { riesgo, atipicos } = calidad;
+  if (!riesgo && !atipicos) return null;
+  return (
+    <div className="error-modelos" aria-label="Índice de error de los modelos">
+      <span className="error-modelos-titulo">
+        <Icon name="info" size={14} /> Índice de error de los modelos
+      </span>
+      {riesgo && (
+        <span
+          className="error-modelos-item"
+          title={`Medido con ${riesgo.n} contratos terminados que el modelo no vio al entrenar. F1: ${riesgo.f1
+            ?.toFixed(2)
+            .replace(".", ",")}.`}
+        >
+          <strong>Riesgo de atraso:</strong> {pct(riesgo.error * 100)} de error · acierta el {pct(riesgo.exactitud * 100)}
+        </span>
+      )}
+      {atipicos && (
+        <span
+          className="error-modelos-item"
+          title="Sin una respuesta correcta no se puede medir un error; se mide cuántos atípicos se repiten con otras semillas."
+        >
+          <strong>Contratos atípicos:</strong> sin etiquetas para medir error · estabilidad{" "}
+          {atipicos.estabilidad != null ? pct(atipicos.estabilidad * 100) : "sin dato"}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /* ---------------- panel de filtros (columna izquierda) ---------------- */
 function PanelFiltros({
   filtros,
@@ -309,6 +341,18 @@ export default function MapaPage() {
   const [todas, setTodas] = useState([]);
   const [localidadesGeo, setLocalidadesGeo] = useState(null);
   const [errorApi, setErrorApi] = useState(null);
+  // Calidad de los modelos (cuadro "Índice de error" bajo el mapa); si falla, el cuadro no se muestra
+  const [calidad, setCalidad] = useState({ riesgo: null, atipicos: null });
+  useEffect(() => {
+    api
+      .modeloAnalisis()
+      .then((d) => d?.entrenado && setCalidad((c) => ({ ...c, riesgo: d.desempeno })))
+      .catch(() => {});
+    api
+      .atipicosEjecucion()
+      .then((d) => d?.ejecutado && setCalidad((c) => ({ ...c, atipicos: d })))
+      .catch(() => {});
+  }, []);
   useEffect(() => {
     api
       .obrasMapa()
@@ -510,6 +554,7 @@ export default function MapaPage() {
             </div>
           </div>
           )}
+          <ErrorModelos calidad={calidad} />
         </section>
 
         {/* ---------- columna derecha ---------- */}

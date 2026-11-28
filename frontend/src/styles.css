@@ -2309,3 +2309,30 @@ textarea::placeholder { color: var(--muted); }
   .analisis-head { grid-template-columns: minmax(0, 1fr); }
   .analisis-tag { grid-row: auto; width: fit-content; }
 }
+
+/* Mapa: cuadro pequeño con el índice de error de los modelos (paleta de Estimaciones) */
+.error-modelos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 0 18px 14px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border-left: 3px solid var(--estim);
+  background: var(--estim-soft);
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.error-modelos-titulo {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--estim);
+}
+.error-modelos-item { cursor: help; }
+.error-modelos-item strong { color: var(--estim-texto); font-weight: 600; }

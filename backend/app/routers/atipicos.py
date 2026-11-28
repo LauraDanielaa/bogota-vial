@@ -64,7 +64,8 @@ def _ejecucion_activa():
     if not atipicos_disponible():
         return None
     return fetch_one(
-        "SELECT id, version, ejecutado_en, n_contratos, n_atipicos, estabilidad FROM v_atipicos_ejecucion_activa"
+        "SELECT id, version, ejecutado_en, n_contratos, n_marcados_modelo, n_atipicos, estabilidad, parametros "
+        "FROM v_atipicos_ejecucion_activa"
     )
 
 
@@ -91,6 +92,13 @@ def ultima_ejecucion():
         "ejecutado_en": e["ejecutado_en"],
         "n_contratos": e["n_contratos"],
         "n_atipicos": e["n_atipicos"],
+        "n_marcados_modelo": e["n_marcados_modelo"],
+        # Lo justo para explicar el método en el dashboard (sin semillas ni detalles internos)
+        "metodo": {
+            "n_arboles": (e["parametros"] or {}).get("n_arboles"),
+            "contaminacion": (e["parametros"] or {}).get("contaminacion"),
+            "n_variables": len((e["parametros"] or {}).get("variables") or []),
+        },
         "n_atipicos_con_obra": obra["contratos"],
         "n_obras_con_contrato_atipico": obra["obras"],
         "estabilidad": None if e["estabilidad"] is None else float(e["estabilidad"]),
@@ -221,64 +229,83 @@ NOMBRE_MOTIVO = {
 MIN_CONTRATOS_TIPO = 10  # los tipos con menos contratos se agrupan en "Otros tipos"
 
 
+# Diagrama de Venn de 3 círculos: un círculo por motivo; cada zona lleva cuántos atípicos
+# tienen exactamente esa combinación de motivos. Paleta de la sección de ML.
+MOTIVOS_VENN = [
+    # (motivo, color, centro del círculo, posición del rótulo)
+    ("Plazo pactado", COLOR_CON_OBRA, (-1.0, 0.6), (-1.75, 2.55)),
+    ("Valor", COLOR_ATIPICO_OBRA, (1.0, 0.6), (1.75, 2.55)),
+    ("Días adicionados", COLOR_ATIPICO, (0.0, -1.1), (0.0, -3.05)),
+]
+RADIO_VENN = 1.6
+# Punto dentro de cada zona (se verificó que cae en los círculos correctos y fuera de los demás)
+ZONAS_VENN = [
+    (("Plazo pactado",), (-1.75, 1.0), "solo plazo"),
+    (("Valor",), (1.75, 1.0), "solo valor"),
+    (("Días adicionados",), (0.0, -2.1), "solo días"),
+    (("Plazo pactado", "Valor"), (0.0, 1.35), "plazo + valor"),
+    (("Días adicionados", "Plazo pactado"), (-1.0, -0.62), "plazo + días"),
+    (("Días adicionados", "Valor"), (1.0, -0.62), "valor + días"),
+    (("Días adicionados", "Plazo pactado", "Valor"), (0.0, 0.18), "los tres"),
+]
+
+
 def _grafico_motivos(atipicos):
-    """Matriz de combinaciones (tipo UpSet): arriba, cuántos atípicos tiene cada combinación de
-    motivos; abajo, qué motivos forman cada combinación (punto lleno = incluido)."""
+    """Diagrama de Venn: cuántos contratos atípicos se salen de lo común por plazo pactado, por
+    valor, por días adicionados o por una combinación de ellos."""
+    nombres_venn = {m[0] for m in MOTIVOS_VENN}
     combos = Counter()
     por_motivo = Counter()
+    otros = 0  # atípicos cuyo único motivo no está en el diagrama (p. ej. valor por día)
     for f in atipicos:
-        motivos = sorted({NOMBRE_MOTIVO.get(m.get("variable"), m.get("variable") or "Otro")
-                          for m in (f["motivos"] or [])})
-        if not motivos:
+        motivos = {NOMBRE_MOTIVO.get(m.get("variable"), m.get("variable") or "Otro") for m in (f["motivos"] or [])}
+        en_venn = tuple(sorted(motivos & nombres_venn))
+        if not en_venn:
+            otros += 1 if motivos else 0
             continue
-        combos[tuple(motivos)] += 1
-        por_motivo.update(motivos)
+        combos[en_venn] += 1
+        por_motivo.update(en_venn)
     if not combos:
-        return None, "No hay contratos atípicos con motivos para mostrar."
-    filas_motivo = sorted(por_motivo, key=lambda m: por_motivo[m])  # el más frecuente arriba
-    orden = sorted(combos, key=lambda c: (-combos[c], len(c)))
-    xs = [str(i) for i in range(len(orden))]
-    nombres_combo = [" + ".join(c) for c in orden]
-    colores = [COLOR_ATIPICO if len(c) > 1 else COLOR_CON_OBRA for c in orden]
+        return None, "No hay contratos atípicos con motivos para mostrar.", 0
 
     fig = go.Figure()
-    fig.add_trace(go.Bar(
-        x=xs, y=[combos[c] for c in orden], marker=dict(color=colores, line=dict(color="#fffdf9", width=1)),
-        width=0.6, text=[str(combos[c]) for c in orden], textposition="outside", cliponaxis=False,
-        textfont=dict(size=11, color=TEXTO), customdata=nombres_combo, yaxis="y2",
-        hovertemplate="<b>%{customdata}</b><br>%{y} contratos atípicos<extra></extra>",
-    ))
-    # Matriz: puntos claros de fondo y puntos llenos unidos por una línea en cada combinación
+    for nombre, color, (cx, cy), (lx, ly) in MOTIVOS_VENN:
+        fig.add_shape(type="circle", x0=cx - RADIO_VENN, x1=cx + RADIO_VENN, y0=cy - RADIO_VENN, y1=cy + RADIO_VENN,
+                      fillcolor=color, opacity=0.16, line=dict(width=0), layer="below")
+        fig.add_shape(type="circle", x0=cx - RADIO_VENN, x1=cx + RADIO_VENN, y0=cy - RADIO_VENN, y1=cy + RADIO_VENN,
+                      line=dict(color=color, width=2.2), fillcolor="rgba(0,0,0,0)")
+        n = por_motivo[nombre]
+        fig.add_annotation(x=lx, y=ly, showarrow=False, align="center",
+                           text=f"<b>{nombre}</b><br><span style='font-size:11px'>{_plural(n, 'contrato', 'contratos')}</span>",
+                           font=dict(size=13, color=TEXTO))
+    xs, ys, textos, hover = [], [], [], []
+    for combo, (x, y), etiqueta in ZONAS_VENN:
+        n = combos[combo]
+        xs.append(x)
+        ys.append(y)
+        color_num = TEXTO if n else "#b5aaa0"
+        textos.append(f"<b><span style='font-size:20px;color:{color_num}'>{n}</span></b><br>"
+                      f"<span style='font-size:10.5px;color:{TEXTO_2}'>{etiqueta}</span>")
+        hover.append(f"<b>{' + '.join(combo)}</b><br>{_plural(n, 'contrato atípico', 'contratos atípicos')}")
     fig.add_trace(go.Scatter(
-        x=[x for x in xs for _ in filas_motivo], y=[m for _ in xs for m in filas_motivo], mode="markers",
-        marker=dict(size=11, color="#eadfd2"), hoverinfo="skip",
+        x=xs, y=ys, mode="markers+text", text=textos, textposition="middle center",
+        marker=dict(size=46, color="rgba(0,0,0,0)"), customdata=hover, hovertemplate="%{customdata}<extra></extra>",
     ))
-    lx, ly = [], []
-    for x, c in zip(xs, orden):
-        lx += [x] * len(c) + [None]
-        ly += list(c) + [None]
-    fig.add_trace(go.Scatter(x=lx, y=ly, mode="lines+markers", line=dict(color=COLOR_ATIPICO, width=2.5),
-                             marker=dict(size=11, color=COLOR_ATIPICO), hoverinfo="skip", connectgaps=False))
     _layout(
         fig,
-        height=320,
-        margin=dict(l=8, r=8, t=12, b=8),
-        bargap=0.3,
-        xaxis=dict(visible=False, type="category"),
-        yaxis=dict(domain=[0, 0.34], type="category", categoryorder="array", categoryarray=filas_motivo,
-                   tickvals=filas_motivo, ticktext=[f"{m} ({por_motivo[m]})" for m in filas_motivo],
-                   tickfont=dict(size=11, color=TEXTO), showgrid=False, automargin=True),
-        yaxis2=dict(domain=[0.42, 1], anchor="x", gridcolor=GRILLA, zeroline=False, tickfont=dict(size=10),
-                    range=[0, max(combos.values()) * 1.22],
-                    title=dict(text="Contratos atípicos", font=dict(size=10.5))),
+        height=400,
+        margin=dict(l=4, r=4, t=4, b=4),
+        xaxis=dict(range=[-3.3, 3.3], visible=False, fixedrange=True),
+        yaxis=dict(range=[-3.45, 3.0], visible=False, scaleanchor="x", scaleratio=1, fixedrange=True),
     )
     n = sum(combos.values())
     n_varios = sum(v for c, v in combos.items() if len(c) > 1)
+    n_tres = combos[tuple(sorted(nombres_venn))]
     top = max(por_motivo, key=por_motivo.get)
-    insight = (f"{top} es el motivo más frecuente ({_plural(por_motivo[top], 'contrato', 'contratos')} de {n}); "
-               f"{_plural(n_varios, 'atípico se sale', 'atípicos se salen')} de lo común en más de una variable "
-               "a la vez.")
-    return _a_json(fig), insight
+    insight = (f"{top} es el motivo más frecuente ({_plural(por_motivo[top], 'contrato', 'contratos')} de {n}). "
+               f"{_plural(n_varios, 'atípico se sale', 'atípicos se salen')} de lo común en más de una variable")
+    insight += f", y {n_tres} en las tres a la vez." if n_tres else "."
+    return _a_json(fig), insight, otros
 
 
 def _grafico_por_tipo(filas):
@@ -345,13 +372,13 @@ def analisis():
     if not filas:
         return {"ejecutado": False}
     atipicos = [f for f in filas if f["es_atipico"]]
-    fig_mot, insight_mot = _grafico_motivos(atipicos)
+    fig_mot, insight_mot, otros_mot = _grafico_motivos(atipicos)
     fig_tipo, insight_tipo = _grafico_por_tipo(filas)
     return {
         "ejecutado": True,
         "n_atipicos": len(atipicos),
         "n_contratos": len(filas),
         "min_contratos_tipo": MIN_CONTRATOS_TIPO,
-        "motivos": {"figura": fig_mot, "insight": insight_mot},
+        "motivos": {"figura": fig_mot, "insight": insight_mot, "n_fuera": otros_mot},
         "por_tipo": {"figura": fig_tipo, "insight": insight_tipo},
     }

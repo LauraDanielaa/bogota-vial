@@ -294,9 +294,15 @@ function VistaHechos({ datos, filtros, setFiltros, error }) {
             sub={`Contratos según la diferencia entre el porcentaje pagado y el avance físico${
               datos?.pagado_avance.n_contratos ? ` · ${numero(datos.pagado_avance.n_contratos)} contratos con datos` : ""
             }`}
-            tipoGrafico="Barras divergentes"
+            tipoGrafico="Histograma"
             bloque={datos?.pagado_avance}
-            nota="Arriba, contratos donde se ha pagado más de lo construido; abajo, donde la obra va por delante del pago. Varias obras pueden compartir un contrato: se cuenta una vez."
+            leyenda={datos?.pagado_avance.zonas?.map((z) => (
+              <span key={z.clave} className="legend-item">
+                <span className="legend-square" style={{ background: z.color }} />
+                {z.etiqueta} · {z.n} ({pct(z.pct)})
+              </span>
+            ))}
+            nota="Cada barra agrupa los contratos con una diferencia de 2 pp; la línea vertical marca cero (pagado = avance). Varias obras pueden compartir un contrato: se cuenta una vez."
           />
         </div>
 
@@ -792,6 +798,58 @@ function DesempenoModelos({ analisis, metricas, atipicos }) {
   );
 }
 
+/** "¿Cómo se detecta un atípico?" en tres pasos (misma forma que "¿Cómo se calcula el riesgo?"). */
+function ComoSeDetecta({ atipicos }) {
+  const e = atipicos?.ejecucion;
+  const m = e?.metodo ?? {};
+  const pasos = [
+    {
+      titulo: "Compara cada contrato con todos los demás",
+      texto: `Mira ${e ? numero(e.n_contratos) : "los"} contratos del IDU en SECOP II con ${
+        m.n_variables || "seis"
+      } características: tipo, modalidad, valor, plazo pactado, valor por día y días adicionados.`,
+    },
+    {
+      titulo: "Aísla los más raros",
+      texto: `Un Isolation Forest${m.n_arboles ? ` de ${numero(m.n_arboles)} árboles` : ""} separa los contratos que se aíslan con menos cortes: el ${
+        m.contaminacion != null ? pct(m.contaminacion * 100) : "5 %"
+      } más inusual${e?.n_marcados_modelo ? ` (${numero(e.n_marcados_modelo)} contratos)` : ""}.`,
+    },
+    {
+      titulo: "Exige un motivo claro",
+      texto: `Solo queda como atípico si su valor, plazo o días adicionados se alejan claramente de la mediana de su tipo y modalidad${
+        e ? `: ${numero(e.n_atipicos)} contratos` : ""
+      }.`,
+    },
+  ];
+  return (
+    <section className="card como-calcula">
+      <div className="chart-card-head">
+        <div>
+          <h3>¿Cómo se detecta un atípico?</h3>
+          <p className="chart-sub">En tres pasos</p>
+        </div>
+        <span className="pill">Método</span>
+      </div>
+      <ol className="pasos">
+        {pasos.map((p, i) => (
+          <li key={p.titulo}>
+            <span className="paso-num">{i + 1}</span>
+            <div>
+              <strong>{p.titulo}</strong>
+              <p>{p.texto}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+      <p className="muted xsmall">
+        Que un contrato sea atípico no significa que haya una irregularidad: puede deberse al tamaño o la complejidad de
+        la obra. Sirve para saber qué revisar primero.
+      </p>
+    </section>
+  );
+}
+
 function VistaEstimaciones({ riesgo, metricas, atipicos, analisisRiesgo, analisisAtipicos, error }) {
   const ar = analisisRiesgo?.entrenado ? analisisRiesgo : null;
   const aa = analisisAtipicos?.ejecutado ? analisisAtipicos : null;
@@ -864,26 +922,25 @@ function VistaEstimaciones({ riesgo, metricas, atipicos, analisisRiesgo, analisi
 
       {/* ------------------------- Contratos atípicos (no supervisado) ------------------------- */}
       <GrupoModelo tipo="atipicos">
-        <ContratosAtipicos atipicos={atipicos} />
+        <div className="dash-row dash-row-riesgo">
+          <ContratosAtipicos atipicos={atipicos} />
+          <ComoSeDetecta atipicos={atipicos} />
+        </div>
         <div className="dash-row dash-row-2">
           <TarjetaEstim
             titulo="¿Por qué se salen de lo común?"
-            sub={`Combinaciones de motivos de los ${
+            sub={`Motivos de los ${
               aa ? numero(aa.n_atipicos) : ""
-            } contratos atípicos. Cada columna es una combinación; los puntos de abajo indican qué motivos la forman.`}
+            } contratos atípicos. Cada círculo es un motivo; donde se cruzan están los contratos que se salen de lo común por varios a la vez.`}
             bloque={aa?.motivos}
             sinDatos="Sin calcular: el modelo de contratos atípicos aún no se ha ejecutado."
-            leyenda={
-              <>
-                <span className="legend-item">
-                  <Cuadro color={COLOR_ML.Medio} /> Un solo motivo
-                </span>
-                <span className="legend-item">
-                  <Cuadro color={COLOR_ML.Alto} /> Varios motivos a la vez
-                </span>
-              </>
+            nota={
+              aa?.motivos.n_fuera
+                ? `Bajo cada nombre, el total de atípicos con ese motivo. ${numero(aa.motivos.n_fuera)} ${
+                    aa.motivos.n_fuera === 1 ? "atípico tiene" : "atípicos tienen"
+                  } otro motivo y no aparece en el diagrama.`
+                : "Bajo cada nombre, el total de atípicos con ese motivo; los números de cada zona no se repiten entre zonas."
             }
-            nota="Entre paréntesis, el total de atípicos con ese motivo."
           />
           <TarjetaEstim
             titulo="¿En qué tipos de contrato aparecen más?"
