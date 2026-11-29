@@ -309,6 +309,13 @@ function ConsultaObra({ obra, enlaceManual, onVincular, onCerrar, urlRef, nContr
   );
 }
 
+/** objectid de la obra pedida en el hash (#/listado?obra=123), o null. */
+function obraDelHash() {
+  const consulta = window.location.hash.split("?")[1] ?? "";
+  const id = Number(new URLSearchParams(consulta).get("obra"));
+  return Number.isFinite(id) && id > 0 ? id : null;
+}
+
 /* ---------------- página ---------------- */
 export default function ListadoPage({ enlaces, onVincular }) {
   const [todas, setTodas] = useState([]);
@@ -319,8 +326,23 @@ export default function ListadoPage({ enlaces, onVincular }) {
   const [orden, setOrden] = useState("localidad");
   const [pagina, setPagina] = useState(1);
   const [porPagina, setPorPagina] = useState(9);
-  const [seleccionadaId, setSeleccionadaId] = useState(null);
+  const [seleccionadaId, setSeleccionadaId] = useState(obraDelHash);
   const urlRef = useRef(null);
+
+  // Enlaces del chat (#/listado?obra=123): selecciona la obra y muestra su ficha
+  useEffect(() => {
+    const alCambiar = () => {
+      const id = obraDelHash();
+      if (id === null) return;
+      setSeleccionadaId(id);
+      requestAnimationFrame(() =>
+        document.querySelector(".listado-side")?.scrollIntoView({ behavior: "smooth", block: "start" })
+      );
+    };
+    alCambiar();
+    window.addEventListener("hashchange", alCambiar);
+    return () => window.removeEventListener("hashchange", alCambiar);
+  }, []);
   const [ejecucionAtipicos, setEjecucionAtipicos] = useState(null);
 
   useEffect(() => {

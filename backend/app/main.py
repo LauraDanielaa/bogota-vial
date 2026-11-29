@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.db import fetch_one, pool
-from app.routers import atipicos, calidad, dashboard, localidades, modelo, modelo_analisis, obras
+from app.routers import atipicos, calidad, chat, dashboard, localidades, modelo, modelo_analisis, obras
 
 
 @asynccontextmanager
@@ -27,7 +27,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
@@ -45,3 +45,4 @@ app.include_router(dashboard.router, prefix="/api")
 app.include_router(modelo.router, prefix="/api")
 app.include_router(modelo_analisis.router, prefix="/api")
 app.include_router(atipicos.router, prefix="/api")
+app.include_router(chat.router, prefix="/api")

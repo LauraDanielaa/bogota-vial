@@ -11,6 +11,29 @@ async function get(path, params = {}) {
   return res.json();
 }
 
+// POST con cuerpo JSON. Si el backend responde con error, el mensaje de "detail" viaja en el Error
+// (y el código en error.status) para mostrarlo tal cual en la interfaz.
+async function post(path, cuerpo) {
+  const res = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(cuerpo),
+  });
+  if (!res.ok) {
+    let detalle = null;
+    try {
+      const d = await res.json();
+      detalle = typeof d.detail === "string" ? d.detail : null;
+    } catch {
+      /* respuesta sin JSON */
+    }
+    const error = new Error(detalle || `Error ${res.status} en ${path}`);
+    error.status = res.status;
+    throw error;
+  }
+  return res.json();
+}
+
 export const api = {
   obrasGeojson: (filtros) => get("/obras/geojson", filtros),
   indicadores: (localidad) => get("/obras/indicadores", { localidad }),
@@ -25,4 +48,6 @@ export const api = {
   estados: () => get("/obras/estados"),
   localidadesGeojson: () => get("/localidades/geojson"),
   localidades: () => get("/localidades"),
+  chatEstado: () => get("/chat/estado"),
+  chat: (mensajes) => post("/chat", { mensajes }),
 };

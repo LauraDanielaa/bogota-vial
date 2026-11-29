@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
+import ChatWidget from "./components/ChatWidget.jsx";
 import Header from "./components/Header.jsx";
 import MapaPage from "./pages/MapaPage.jsx";
 import DashboardPage from "./pages/DashboardPage.jsx";
 import ListadoPage from "./pages/ListadoPage.jsx";
 
 // Rutas con hash: #/ (mapa, página principal), #/dashboard, #/listado
+// (#/listado?obra=<objectid> abre esa obra en el listado; lo usan los enlaces del chat)
 const VISTAS_VALIDAS = ["dashboard", "listado"];
 const leerVista = () => {
-  const h = window.location.hash.replace(/^#\/?/, "");
+  const h = window.location.hash.replace(/^#\/?/, "").split("?")[0];
   return VISTAS_VALIDAS.includes(h) ? h : "mapa";
 };
 
@@ -63,6 +65,8 @@ export default function App() {
           <ListadoPage enlaces={enlaces} onVincular={vincular} />
         )}
       </main>
+      {/* Fuera del <main>: el chat se ve en las tres vistas y conserva la conversación al navegar */}
+      <ChatWidget />
     </>
   );
 }

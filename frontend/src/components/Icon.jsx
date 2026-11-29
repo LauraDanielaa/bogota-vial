@@ -36,6 +36,9 @@ const PATHS = {
   bars: '<path d="M6 20v-4"/><path d="M12 20V10"/><path d="M18 20V4"/>',
   trendUp: '<path d="M7 17 17 7"/><path d="M7 7h10v10"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  chat: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/>',
   // Contrato atípico: punto con anillo punteado (el mismo dibujo del mapa)
   atipico: '<circle cx="12" cy="12" r="9" stroke-dasharray="2.6 2.6"/><circle cx="12" cy="12" r="3.2"/>',
 };

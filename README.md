@@ -186,6 +186,26 @@ entre despliegues*. En el servidor da lo mismo correr `bash deploy/actualizar-mo
 | `GET /api/modelo/metricas` | Métricas del modelo de riesgo activo |
 | `GET /api/atipicos/ejecucion` | Última ejecución del modelo de contratos atípicos: fecha, contratos, atípicos y estabilidad |
 | `GET /api/atipicos/dispersion` | Valor contra plazo pactado de los 913 contratos, para el gráfico del dashboard |
+| `GET /api/modelo/analisis` | Desempeño del modelo de riesgo y los gráficos de acierto y factores |
+| `GET /api/atipicos/analisis` | Motivos de los contratos atípicos y proporción por tipo de contrato |
 | `GET /api/calidad` | Reporte de calidad del ETL |
+| `GET /api/chat/estado` | Si el chat está configurado |
+| `POST /api/chat` | Pregunta al asistente: `{"mensajes": [{"role": "user", "content": "..."}]}` |
 
 La documentación interactiva completa está en `/docs`.
+
+## Chat de obras
+
+La burbuja de la esquina inferior derecha abre un asistente que responde preguntas en lenguaje natural
+("¿cuál es la obra más atrasada?", "¿qué obras de Kennedy tienen riesgo alto?"). Se puede arrastrar a
+cualquier parte de la pantalla; recuerda dónde la dejaste y el doble clic la devuelve a la esquina.
+
+- **Cómo responde:** un LLM elige entre consultas fijas (`backend/app/chat/herramientas.py`): ranking de
+  obras y de localidades, búsqueda, detalle de una obra, conteos por estado y por riesgo, y contratos
+  atípicos. El modelo nunca escribe SQL y cada consulta devuelve como mucho 10 filas.
+- **Proveedor:** cualquier API compatible con OpenAI. Por defecto Groq (plan gratuito, sin tarjeta) con
+  `qwen/qwen3.8-27b` (en las pruebas respondió más limpio en español que `openai/gpt-oss-120b`). Crea la key en [console.groq.com](https://console.groq.com) y ponla en el `.env`
+  (también en el del servidor) como `LLM_API_KEY`. Para usar otro proveedor cambia `LLM_BASE_URL` y `LLM_MODEL`.
+- **Sin key** el chat aparece como no disponible y el resto de la web funciona igual.
+- **Límites:** 10 preguntas por minuto por visitante; si el proveedor agota su cuota gratuita, el chat
+  pide intentar en un momento.
