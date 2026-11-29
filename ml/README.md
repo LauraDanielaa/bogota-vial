@@ -1,31 +1,31 @@
 # Modelos de machine learning
 
-Aquí viven los modelos del proyecto. Cada uno tiene su propia carpeta con su README; en la raíz de `ml/` solo
-queda lo que comparten.
+Este directorio contiene los modelos analíticos del proyecto. Cada modelo se encuentra en su propio
+subdirectorio con su documentación; en la raíz de `ml/` solo se ubican los componentes compartidos.
 
-| Modelo | Qué hace | Tablas donde guarda sus resultados |
+| Modelo | Propósito | Tablas de resultados |
 |---|---|---|
-| [riesgo_prorroga](riesgo_prorroga/README.md) | Estima la probabilidad de que el contrato de una obra se prorrogue y la convierte en un nivel de riesgo de atraso | `ml_prorroga_metricas`, `ml_prorroga_contrato`, `ml_riesgo_obra` |
-| [atipicos](atipicos/README.md) | Señala los contratos que se salen de lo habitual frente a los 913 contratos del IDU y explica por qué | `ml_atipicos_ejecucion`, `ml_atipicos_contrato` |
+| [riesgo_prorroga](riesgo_prorroga/README.md) | Estima la probabilidad de que el contrato de una obra sea prorrogado y la traduce en un nivel de riesgo de atraso | `ml_prorroga_metricas`, `ml_prorroga_contrato`, `ml_riesgo_obra` |
+| [atipicos](atipicos/README.md) | Identifica los contratos que se apartan del patrón habitual entre los 913 contratos del IDU y explica el motivo | `ml_atipicos_ejecucion`, `ml_atipicos_contrato` |
 
 ```
 ml/
 ├── run_ml.py           punto de entrada: python run_ml.py <modelo>
-├── comun/              conexión a PostGIS, compartida por los modelos
+├── comun/              conexión a PostGIS compartida
 ├── riesgo_prorroga/    modelo de riesgo de atraso
 ├── atipicos/           modelo de contratos atípicos
-├── models/             archivos entrenados del modelo de riesgo (no se suben a git)
-├── Dockerfile          imagen del servicio ml de docker-compose (Python 3.12)
+├── models/             artefactos entrenados del modelo de riesgo (excluidos del repositorio)
+├── Dockerfile          imagen del servicio ml (Python 3.12)
 └── requirements.txt    dependencias de todos los modelos
 ```
 
-Los modelos leen las vistas que deja el ETL en PostGIS y escriben en tablas `ml_*`, que se crean en
-`etl/sql/06_ml.sql`. El ETL nunca borra esas tablas, así que los resultados sobreviven a una recarga de datos.
-El backend tampoco carga ningún modelo: solo lee esas tablas.
+Los modelos leen las vistas generadas por el ETL y escriben en tablas con prefijo `ml_`, definidas en
+`etl/sql/06_ml.sql`. El ETL no elimina estas tablas, de modo que los resultados se conservan entre recargas de
+datos. El backend no carga ningún modelo: únicamente consulta dichas tablas.
 
-## Cómo correrlos
+## Ejecución
 
-Siempre después del ETL, porque dependen de sus vistas.
+Los modelos dependen de las vistas del ETL, por lo que deben ejecutarse después de este.
 
 ```bash
 # Con Docker
@@ -39,31 +39,32 @@ python ml/run_ml.py riesgo_prorroga
 python ml/run_ml.py atipicos
 ```
 
-`run_ml.py` sin argumentos corre todos los modelos. El servicio `ml` tiene el perfil `ml` en docker-compose,
-así que no arranca con `docker compose up`.
+Sin argumentos, `run_ml.py` ejecuta todos los modelos. El servicio `ml` pertenece al perfil `ml` de Docker
+Compose y no se inicia con `docker compose up`.
 
-`COMMIT_GIT` solo lo usa el modelo de atípicos, para no correr dos veces sobre el mismo commit. Sin Docker lo
-toma de git automáticamente.
+La variable `COMMIT_GIT` solo la utiliza el modelo de contratos atípicos, para evitar ejecuciones repetidas
+sobre el mismo commit. Fuera de Docker se obtiene automáticamente de git.
 
-## En producción
+## Ejecución en producción
 
-Nadie los corre a mano. En cada push a `main`, el workflow de despliegue llama a
-`deploy/actualizar-modelos.sh`, que pregunta a cada modelo si le toca:
+En producción los modelos se ejecutan de forma automática. En cada push a `main`, el workflow de despliegue
+invoca `deploy/actualizar-modelos.sh`, que evalúa para cada modelo si debe ejecutarse:
 
-| Modelo | Cuándo corre |
+| Modelo | Criterio de ejecución |
 |---|---|
-| `riesgo_prorroga` | Solo si la base todavía no tiene un modelo entrenado. Después se conserva el mismo riesgo hasta que alguien pida volver a entrenarlo (*Run workflow* con la casilla marcada, o `--recalcular` en el servidor) |
-| `atipicos` | Una vez por commit. Si el commit ya tiene una ejecución exitosa, no se repite |
+| `riesgo_prorroga` | Solo si la base no contiene un modelo entrenado. El resultado se conserva hasta que se solicite un reentrenamiento (*Run workflow* con la opción correspondiente, o `--recalcular` en el servidor) |
+| `atipicos` | Una vez por commit. Si el commit ya cuenta con una ejecución exitosa, no se repite |
 
-Si a algún modelo le toca, se corre el ETL una sola vez y después los modelos pendientes. Si uno falla, los
-demás igual corren, la web sigue con los resultados que ya tenía y el workflow muestra una advertencia.
+Si algún modelo debe ejecutarse, el ETL corre una sola vez y a continuación los modelos pendientes. Un fallo
+en un modelo no impide la ejecución de los demás; la aplicación conserva los resultados anteriores y el
+workflow registra una advertencia.
 
-## Agregar un modelo
+## Incorporación de un nuevo modelo
 
-1. Crear `ml/<modelo>/` con un módulo que tenga una función `main()` y un README.
-2. Registrarlo en `MODELOS` de `run_ml.py`.
-3. Si necesita vistas o tablas, agregar su sección al final de `etl/sql/06_ml.sql`. Las tablas van con
-   `CREATE TABLE IF NOT EXISTS` y un prefijo propio (`ml_<modelo>_`), para que el ETL no las borre.
-4. Si necesita librerías nuevas, sumarlas a `requirements.txt`.
-5. Para que corra en producción, escribir su función `toca_<modelo>` en `deploy/actualizar-modelos.sh` y
-   agregarlo a la lista `MODELOS` de ese script.
+1. Crear `ml/<modelo>/` con un módulo que exponga una función `main()` y su README.
+2. Registrarlo en el diccionario `MODELOS` de `run_ml.py`.
+3. Si requiere vistas o tablas, agregar su sección al final de `etl/sql/06_ml.sql`. Las tablas deben crearse
+   con `CREATE TABLE IF NOT EXISTS` y un prefijo propio (`ml_<modelo>_`) para que el ETL no las elimine.
+4. Agregar las dependencias nuevas a `requirements.txt`.
+5. Para su ejecución en producción, definir la función `toca_<modelo>` en `deploy/actualizar-modelos.sh` e
+   incluirlo en la lista `MODELOS` de dicho script.
