@@ -189,6 +189,7 @@ entre despliegues*. En el servidor da lo mismo correr `bash deploy/actualizar-mo
 | `GET /api/modelo/analisis` | Desempeño del modelo de riesgo y los gráficos de acierto y factores |
 | `GET /api/atipicos/analisis` | Motivos de los contratos atípicos y proporción por tipo de contrato |
 | `GET /api/calidad` | Reporte de calidad del ETL |
+| `GET /api/actualizacion` | Fecha de la última actualización de los datos (visor del IDU, SECOP II y modelos); la usa el botón de la cabecera |
 | `GET /api/chat/estado` | Si el chat está configurado |
 | `POST /api/chat` | Pregunta al asistente: `{"mensajes": [{"role": "user", "content": "..."}]}` |
 

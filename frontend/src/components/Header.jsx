@@ -1,3 +1,4 @@
+import ActualizacionDatos from "./ActualizacionDatos.jsx";
 import Icon from "./Icon.jsx";
 
 export const VISTAS = [
@@ -32,7 +33,10 @@ export default function Header({ vista, onNavegar }) {
           ))}
         </nav>
 
-        <span className="header-spacer" />
+        {/* Mismo ancho flexible que la marca: el menú queda centrado y el botón alineado a la derecha */}
+        <div className="header-acciones">
+          <ActualizacionDatos />
+        </div>
       </div>
     </header>
   );

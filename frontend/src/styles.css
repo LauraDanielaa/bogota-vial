@@ -258,6 +258,150 @@ a {
   font-weight: 600;
 }
 .header-spacer { flex: 1; }
+.header-acciones {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Botón "Actualización de datos" y su ventana */
+.actualizacion { position: relative; }
+.actualizacion-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px; /* mismo alto que el menú segmentado (36 px + 4 px de relleno arriba y abajo) */
+  padding: 0 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.actualizacion-btn .icon { color: var(--primary); }
+.actualizacion-btn:hover,
+.actualizacion-btn.is-abierto {
+  border-color: var(--primary);
+  color: var(--text);
+  background: var(--surface-2);
+}
+.actualizacion-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.actualizacion-pop {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 1150;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 14px 36px rgba(80, 50, 30, 0.18);
+  animation: actualizacion-entra 0.15s ease-out;
+}
+/* Flechita que apunta al botón */
+.actualizacion-pop::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  right: 26px;
+  width: 12px;
+  height: 12px;
+  border-left: 1px solid var(--border);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  transform: rotate(45deg);
+}
+@keyframes actualizacion-entra {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .actualizacion-pop { animation: none; }
+}
+.actualizacion-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.actualizacion-pop-head strong { flex: 1; font-size: 15px; color: var(--text); }
+.actualizacion-pop-icono {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.actualizacion-cerrar {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.actualizacion-cerrar:hover { background: var(--sand); color: var(--text); }
+.actualizacion-texto {
+  margin: 10px 0 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.actualizacion-ultima {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border-left: 3px solid var(--primary);
+  background: var(--surface-2);
+}
+.actualizacion-ultima span {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.actualizacion-ultima strong { font-size: 17px; color: var(--primary); }
+.actualizacion-fuentes {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.actualizacion-fuentes li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.actualizacion-fuentes li > div { display: flex; flex-direction: column; min-width: 0; }
+.actualizacion-fuentes strong { font-size: 12.5px; color: var(--text); }
+.actualizacion-fuentes span { font-size: 11.5px; color: var(--text-2); }
+.actualizacion-fuentes time {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.actualizacion-modelos span { color: var(--muted); }
+.actualizacion-error { margin: 10px 0 0; font-size: 12px; color: var(--primary); }
 
 /* ---------- página ---------- */
 .page {
@@ -1551,6 +1695,10 @@ textarea::placeholder { color: var(--muted); }
   .brand-divider,
   .brand-tagline,
   .header-spacer { display: none; }
+  /* Sin eslogan, el botón queda solo con el ícono para no apretar el menú */
+  .header-acciones { flex: 0 0 auto; }
+  .actualizacion-btn { width: 44px; padding: 0; justify-content: center; }
+  .actualizacion-btn-texto { display: none; }
   .page-narrow { padding: 24px 20px; }
   .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dash-row-1,
@@ -1573,7 +1721,8 @@ textarea::placeholder { color: var(--muted); }
     padding: 12px 16px;
     flex-wrap: wrap;
   }
-  .segmented { width: 100%; }
+  .segmented { width: 100%; order: 3; }
+  .header-acciones { order: 2; }
   .segmented-item {
     flex: 1;
     justify-content: center;

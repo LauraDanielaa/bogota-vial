@@ -48,6 +48,7 @@ export const api = {
   estados: () => get("/obras/estados"),
   localidadesGeojson: () => get("/localidades/geojson"),
   localidades: () => get("/localidades"),
+  actualizacion: () => get("/actualizacion"),
   chatEstado: () => get("/chat/estado"),
   chat: (mensajes) => post("/chat", { mensajes }),
 };
